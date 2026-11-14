@@ -1,0 +1,13 @@
+{
+  "name": "@fogport/rules",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@fogport/content": "workspace:*",
+    "@platform/game-sdk": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

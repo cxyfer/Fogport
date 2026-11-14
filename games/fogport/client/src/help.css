@@ -1,0 +1,9 @@
+.fp-help { max-width: 760px; line-height: 1.7; }
+.fp-help h2 { font-family: var(--font-display); font-size: var(--fs-2xl); margin: 0 0 var(--sp-3); }
+.fp-help h3 { font-family: var(--font-display); font-size: var(--fs-lg); color: var(--brass-300); margin: var(--sp-5) 0 var(--sp-2); }
+.fp-help p { margin: 0; color: var(--text-on-ink); }
+.fp-help__legend { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); padding: var(--sp-3); border: 1px solid var(--ink-600); border-radius: var(--radius-md); background: var(--ink-900); }
+.fp-help__legend span { display: inline-flex; gap: 6px; align-items: center; font-size: var(--fs-sm); }
+.fp-help__cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sp-2) var(--sp-4); margin: 0; }
+.fp-help__cards dt { font-family: var(--font-display); font-weight: 800; }
+.fp-help__cards dd { margin: 0; font-size: var(--fs-sm); color: var(--text-on-ink-muted); }

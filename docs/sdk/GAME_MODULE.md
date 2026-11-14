@@ -37,7 +37,14 @@ interface Pending {
   seat: SeatId;
   kind: string;                              // 例如 'main' | 'respond' | 'accept-message'
   window?: 'response';                       // 平台依此套用 P-MATCH-12～16
+  windowId?: string;                         // 同一個回應窗口共用（D-SDK-02）
   timeoutClass: 'turn' | 'decision' | 'response';  // 平台依計時檔位換算成秒數
+}
+
+interface HiddenFact {                       // D-SDK-01
+  id: string;                                // 例如 'hand:3:c17'
+  token: string;                             // 會出現在 view／事件 JSON 中的唯一字串值
+  visibleTo: SeatId[];                       // 觀戰者一律不可見，全知一律可見
 }
 
 interface Outcome {
@@ -148,7 +155,48 @@ Fixture 編號格式為 `R-<領域>-<序號>`，對應 RULES.md 的條目。
 |---|---|---|
 | SDK-Q1 | 舊版引擎要保留多久 | 只要還有紀錄需要重播就一直保留；改為只保留最終快照的話，就犧牲舊局的逐步重播 |
 
-## 9. 與 katan 的對照（未來接入時參考）
+## 9. 遊戲套件（ADR-0005）
+
+遊戲以「遊戲套件」發佈給平台：`GAMES_DIR` 底下的一個子目錄。平台啟動時載入，不必重建平台。
+
+```
+fogport/
+  manifest.json
+  server/server-<hash>.js     伺服器入口：已打包的 ESM，平台用 import() 載入，不對外提供
+  client/client-<hash>.js     前端入口：已打包的 ESM，平台以 /games/<id>/… 提供給瀏覽器
+  client/client-<hash>.css
+  client/…                    其他素材與 .br／.gz 預先壓縮檔
+```
+
+```ts
+interface GameManifest {
+  format: 1;                                  // 套件格式版本，必須等於平台的 SDK_VERSION
+  id: string;                                 // 與 GameModule.id 相同，同時是目錄名稱
+  version: string;                            // 套件版本，只用於顯示與記錄
+  server: string;                             // server/ 底下的入口檔名
+  client: { script: string; styles: string[] };  // client/ 底下的入口與樣式檔名
+  reservedNames?: string[];                   // 不給玩家使用的暱稱，例如遊戲名稱
+}
+
+// 伺服器入口的 default export；依規則版本由舊到新，最後一個是新對局用的版本
+interface GameServerEntry {
+  modules: Array<{ module: GameModule; bots: BotProvider }>;
+}
+
+// 前端入口的 default export；rules 給前端算 legal 與重播（D-PLAT-14），同樣由舊到新
+interface GameClientEntry {
+  client: GameClientModule;
+  rules: GameModule[];
+}
+```
+
+- 前端共用模組：`react`、`react-dom`、`react/jsx-runtime`、`@platform/ui-kit` 一律由平台提供，遊戲不能自己打包一份，否則 hooks 會失效、ui-kit 的 context 也接不起來。用 `@platform/game-build` 的 `buildGamePackage()` 建置時會自動處理。
+- 其他相依（包括 `@platform/game-sdk` 的純函式）由遊戲各自打包。
+- `format` 的大版本綁定共用模組的大版本（目前是 React 19 與 ui-kit v1）。這兩者的介面一改，`format` 就遞增，所有遊戲重新建置。
+- 平台遇到不合法的套件（manifest 格式錯、`format` 不符、目錄名稱與 id 不符、缺檔、入口匯出不對）會跳過並記錄 error，其他遊戲照常載入。
+- 開發時（workspace 內、沒有設定 `GAMES_DIR`）：平台直接引用遊戲入口的原始碼，不必先建置。
+
+## 10. 與 katan 的對照（未來接入時參考）
 
 | katan（`packages/rules`） | 本合約 |
 |---|---|

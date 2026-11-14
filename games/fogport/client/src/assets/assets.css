@@ -1,0 +1,267 @@
+/*
+ * 向量美術資產的樣式（ART §6–§10）。
+ * 只用 tokens.css 的變數；class 前綴 fa-（fogport assets）。
+ */
+
+/* ---------- 圖示與記號 ---------- */
+.fa-icon,
+.fa-mark {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* ---------- 人物肖像、檔案夾 ---------- */
+.fa-portrait {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 5.5%;
+  transition: filter var(--dur-elim) var(--ease-out);
+}
+
+/* 出局：降低飽和度與亮度 */
+.fa-dimmed {
+  filter: saturate(0.22) brightness(0.72);
+}
+
+/* ---------- 卡牌 ---------- */
+.fa-card {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 0;
+  border-radius: calc(var(--fa-card-w, 96px) * 0.054);
+  box-shadow: var(--shadow-1);
+  transition:
+    transform var(--dur-arrive) var(--ease-out),
+    box-shadow var(--dur-arrive) var(--ease-out),
+    filter var(--dur-arrive) var(--ease-out);
+}
+
+.fa-card__art,
+.fa-strip__art {
+  display: block;
+  pointer-events: none;
+}
+
+.fa-card--button {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fa-card--button:hover:not(:disabled) {
+  box-shadow: var(--shadow-2);
+}
+
+.fa-card:focus-visible,
+.fa-strip:focus-visible {
+  outline: none;
+  box-shadow: var(--glow-brass);
+}
+
+/* 選取：往上浮並加黃銅光暈 */
+.fa-card--selected {
+  transform: translateY(calc(var(--fa-card-w, 96px) * -0.12));
+  box-shadow: var(--glow-brass), var(--shadow-3);
+}
+
+.fa-card--disabled {
+  filter: brightness(0.6) saturate(0.7);
+  cursor: not-allowed;
+}
+
+/* 可以點的提示外框 */
+.fa-card--highlight,
+.fa-strip--highlight {
+  box-shadow:
+    0 0 0 2px var(--brass-300),
+    0 0 14px rgba(212, 182, 115, 0.55);
+  animation: fa-pulse 1.6s var(--ease-out) infinite;
+}
+
+.fa-card--back {
+  box-shadow: var(--shadow-1);
+}
+
+.fa-card--back img {
+  display: block;
+  border-radius: inherit;
+}
+
+/* ---------- 情報紙條 ---------- */
+.fa-strip {
+  display: inline-block;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 0;
+  border-radius: 5px;
+  vertical-align: middle;
+  transition:
+    transform var(--dur-arrive) var(--ease-out),
+    box-shadow var(--dur-arrive) var(--ease-out);
+}
+
+.fa-strip--button {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fa-strip--button:hover {
+  transform: translateY(-1px);
+}
+
+/* ---------- 印章 ---------- */
+.fa-stamp {
+  display: inline-block;
+  flex-shrink: 0;
+  transform-origin: 50% 50%;
+  color: var(--vermilion-600);
+}
+
+/* 壓下再回彈 */
+.fa-stamp--anim {
+  animation: fa-stamp-press var(--dur-stamp) var(--ease-back) both;
+}
+
+@keyframes fa-stamp-press {
+  0% {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes fa-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+@keyframes fa-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------- 減少動態：取消位移與縮放，只淡入 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .fa-card,
+  .fa-strip,
+  .fa-portrait {
+    transition: none;
+  }
+  .fa-card--selected {
+    transform: none;
+  }
+  .fa-strip--button:hover {
+    transform: none;
+  }
+  .fa-card--highlight,
+  .fa-strip--highlight {
+    animation: none;
+  }
+  .fa-stamp--anim {
+    animation: fa-fade-in 150ms linear both;
+  }
+}
+
+:root.reduce-motion .fa-card,
+:root.reduce-motion .fa-strip,
+:root.reduce-motion .fa-portrait {
+  transition: none;
+}
+
+:root.reduce-motion .fa-card--selected {
+  transform: none;
+}
+
+:root.reduce-motion .fa-strip--button:hover {
+  transform: none;
+}
+
+:root.reduce-motion .fa-card--highlight,
+:root.reduce-motion .fa-strip--highlight {
+  animation: none;
+}
+
+:root.reduce-motion .fa-stamp--anim {
+  animation: fa-fade-in 150ms linear both;
+}
+
+/* ---------- 資產展示頁（A-06 截圖用） ---------- */
+.fa-gallery {
+  padding: var(--sp-5);
+  background: var(--ink-900);
+  color: var(--text-on-ink);
+  font-family: var(--font-body);
+}
+
+.fa-gallery__section {
+  margin-bottom: var(--sp-6);
+}
+
+.fa-gallery__title {
+  margin: 0 0 var(--sp-3);
+  padding-bottom: var(--sp-1);
+  border-bottom: var(--deco-line);
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  color: var(--brass-300);
+}
+
+.fa-gallery__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  align-items: flex-start;
+}
+
+.fa-gallery__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: 0;
+}
+
+.fa-gallery__cell figcaption {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-on-ink-muted);
+}
+
+.fa-gallery__pair {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+}
+
+.fa-gallery__stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}

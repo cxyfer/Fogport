@@ -1,0 +1,308 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
+import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fogport } from '@fogport/rules';
+import { seatViewer } from '@platform/game-sdk';
+import { silentLogger, type Mailer, type PasswordHasher } from '@platform/core';
+import type { ServerMsg } from '@platform/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { createFogportServer, type FogportServer } from '../src/app';
+import { WorkerBotPool } from '../src/bot-pool';
+import { loadConfig } from '../src/config';
+
+const ORIGIN = 'http://localhost:5173';
+const fastPacing = { botWindow: [0, 0] as [number, number], botDecision: [0, 0] as [number, number], allBotStep: 0 };
+const fakeHasher: PasswordHasher = { hash: async (p) => `x:${p}`, verify: async (h, p) => h === `x:${p}` };
+
+class Outbox implements Mailer {
+  sent: string[] = [];
+  async send(_to: string, _s: string, text: string) {
+    this.sent.push(text);
+  }
+  token() {
+    return decodeURIComponent(this.sent.at(-1)!.match(/token=([^\s]+)/)![1]!);
+  }
+}
+
+const servers: FogportServer[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const s of servers.splice(0)) await s.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+async function boot(dbUrl = 'sqlite::memory:', extra: Record<string, string> = {}) {
+  const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: dbUrl, PUBLIC_ORIGIN: ORIGIN, BOT_WORKERS: '0', ...extra });
+  const mailer = new Outbox();
+  const server = await createFogportServer({ config, log: silentLogger, hasher: fakeHasher, mailer, pacing: fastPacing });
+  servers.push(server);
+  const port = await server.listen(0, '127.0.0.1');
+  return { server, port, base: `http://127.0.0.1:${port}`, mailer };
+}
+
+/** 帶 cookie 的簡易 HTTP 用戶端 */
+class Client {
+  cookie = '';
+  constructor(private base: string) {}
+  async req(method: string, path: string, body?: unknown, origin: string | null = ORIGIN) {
+    const headers: Record<string, string> = { cookie: this.cookie };
+    if (origin) headers.origin = origin;
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const res = await fetch(this.base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+    const set = res.headers.getSetCookie();
+    for (const c of set) {
+      const [kv] = c.split(';');
+      const [k, v] = kv!.split('=');
+      const jar = new Map(this.cookie.split('; ').filter(Boolean).map((x) => x.split('=') as [string, string]));
+      if (v === '' || /max-age=0/i.test(c)) jar.delete(k!);
+      else jar.set(k!, v!);
+      this.cookie = [...jar].map(([a, b]) => `${a}=${b}`).join('; ');
+    }
+    const text = await res.text();
+    return { status: res.status, json: text ? JSON.parse(text) : null };
+  }
+}
+
+class Socket {
+  msgs: ServerMsg[] = [];
+  private waiters: Array<{ pred: (m: ServerMsg) => boolean; resolve: (m: ServerMsg) => void }> = [];
+  constructor(readonly ws: WebSocket) {
+    ws.on('message', (d) => {
+      const m = JSON.parse(d.toString()) as ServerMsg;
+      this.msgs.push(m);
+      this.waiters = this.waiters.filter((w) => (w.pred(m) ? (w.resolve(m), false) : true));
+    });
+  }
+  static open(port: number, cookie: string, origin = ORIGIN): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { cookie, origin } });
+      const s = new Socket(ws);
+      ws.once('open', () => resolve(s));
+      ws.once('unexpected-response', (_req, res) => reject(new Error(`ws ${res.statusCode}`)));
+      ws.once('error', reject);
+    });
+  }
+  send(msg: unknown) {
+    this.ws.send(JSON.stringify(msg));
+  }
+  wait<T extends ServerMsg['type']>(type: T, pred: (m: Extract<ServerMsg, { type: T }>) => boolean = () => true, ms = 10_000) {
+    const hit = this.msgs.find((m) => m.type === type && pred(m as Extract<ServerMsg, { type: T }>));
+    if (hit) return Promise.resolve(hit as Extract<ServerMsg, { type: T }>);
+    return new Promise<Extract<ServerMsg, { type: T }>>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`timeout waiting for ${type}`)), ms);
+      this.waiters.push({
+        pred: (m) => m.type === type && pred(m as Extract<ServerMsg, { type: T }>),
+        resolve: (m) => {
+          clearTimeout(t);
+          resolve(m as Extract<ServerMsg, { type: T }>);
+        },
+      });
+    });
+  }
+  close() {
+    this.ws.close();
+  }
+}
+
+const settings = {
+  gameId: 'fogport',
+  rulesetId: 'fogport/brisk@1',
+  seats: 3,
+  visibility: 'public',
+  ranked: false,
+  timing: 'standard',
+  windowMode: 'standard',
+  botFill: 'easy',
+  spectators: true,
+  gameOptions: {},
+};
+
+describe('HTTP 與安全（P-ID-01、P-ID-02、P-ID-08）', () => {
+  it('healthz、訪客 session、Origin 檢查', async () => {
+    const { base } = await boot();
+    const c = new Client(base);
+    expect((await c.req('GET', '/healthz')).json).toMatchObject({ ok: true });
+    expect((await c.req('POST', '/api/session', {}, null)).status).toBe(403);
+    expect((await c.req('POST', '/api/session', {}, 'https://evil.example')).status).toBe(403);
+    expect((await c.req('GET', '/api/me')).status).toBe(401);
+    const s = await c.req('POST', '/api/session', {});
+    expect(s.json.user.kind).toBe('guest');
+    expect(c.cookie).toMatch(/^fp_sid=/);
+    expect((await c.req('GET', '/api/me')).json.user.id).toBe(s.json.user.id);
+    // 再呼叫一次不會建立新的訪客
+    expect((await c.req('POST', '/api/session', {})).json.user.id).toBe(s.json.user.id);
+    const cfg = (await c.req('GET', '/api/config')).json;
+    expect(cfg.games[0].rulesets.map((r: { id: string }) => r.id)).toEqual(['fogport/brisk@1', 'fogport/classic@1']);
+  });
+
+  it('前端靜態檔：SPA 路由回 index.html；找不到的資產回 404 而不是 HTML', async () => {
+    const dist = mkdtempSync(join(tmpdir(), 'fp-web-'));
+    dirs.push(dist);
+    mkdirSync(join(dist, 'assets'));
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>v1</title>');
+    writeFileSync(join(dist, 'assets', 'app-1.js'), 'export {}');
+    const { base } = await boot('sqlite::memory:', { WEB_DIST: dist });
+    const page = await fetch(`${base}/room/abc`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect(await page.text()).toContain('v1');
+    const js = await fetch(`${base}/assets/app-1.js`);
+    expect(js.headers.get('content-type')).toMatch(/javascript/);
+    expect(js.headers.get('cache-control')).toContain('immutable');
+    // 有預先壓縮檔時依 Accept-Encoding 送出（fetch 會自動解壓，所以用 node:http 看原始回應）
+    writeFileSync(join(dist, 'assets', 'app-1.js.br'), brotliCompressSync('export {}'));
+    const raw = await new Promise<{ enc?: string; type?: string; body: Buffer }>((ok, fail) => {
+      httpGet(`${base}/assets/app-1.js`, { headers: { 'accept-encoding': 'gzip, br' } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (d: Buffer) => chunks.push(d));
+        res.on('end', () => ok({ enc: res.headers['content-encoding'], type: res.headers['content-type'], body: Buffer.concat(chunks) }));
+      }).on('error', fail);
+    });
+    expect(raw.enc).toBe('br');
+    expect(raw.type).toMatch(/javascript/);
+    expect(brotliDecompressSync(raw.body).toString()).toBe('export {}');
+    expect((await fetch(`${base}/assets/app-0.js`)).status).toBe(404);
+    // 重新建置前端後不必重啟；index.html 一律不快取
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>v2</title>');
+    for (const path of ['/', '/index.html', '/u/someone']) {
+      const r = await fetch(base + path);
+      expect(r.headers.get('cache-control')).toBe('no-cache');
+      expect(await r.text()).toContain('v2');
+    }
+  });
+
+  it('未知欄位與格式錯誤一律拒絕；改名套用暱稱規則', async () => {
+    const { base } = await boot();
+    const c = new Client(base);
+    await c.req('POST', '/api/session', {});
+    expect((await c.req('PATCH', '/api/me', { name: '霧港偵探', extra: 1 })).status).toBe(400);
+    expect((await c.req('PATCH', '/api/me', { name: 'admin' })).json.error).toBe('nickname-reserved');
+    expect((await c.req('PATCH', '/api/me', { name: '霧港偵探' })).json.user.name).toBe('霧港偵探');
+  });
+
+  it('註冊、驗證、登入會輪換 session；登出後 session 失效', async () => {
+    const { base, mailer } = await boot();
+    const c = new Client(base);
+    const guest = (await c.req('POST', '/api/session', {})).json.user;
+    const before = c.cookie;
+    const reg = await c.req('POST', '/api/auth/register', { email: 'ann@example.com', password: 'correct horse' });
+    expect(reg.json.user).toMatchObject({ id: guest.id, kind: 'member', emailVerified: false });
+    expect(c.cookie).not.toBe(before);
+    expect((await c.req('POST', '/api/auth/verify', { token: mailer.token() })).status).toBe(200);
+    expect((await c.req('GET', '/api/me')).json.user.emailVerified).toBe(true);
+    await c.req('POST', '/api/auth/logout', {});
+    expect((await c.req('GET', '/api/me')).status).toBe(401);
+    const other = new Client(base);
+    expect((await other.req('POST', '/api/auth/login', { email: 'ann@example.com', password: 'nope-nope' })).status).toBe(401);
+    expect((await other.req('POST', '/api/auth/login', { email: 'ann@example.com', password: 'correct horse' })).json.user.id).toBe(guest.id);
+  });
+});
+
+describe('WebSocket 與對局', () => {
+  it('upgrade 要檢查 Origin 與 session', async () => {
+    const { base, port } = await boot();
+    const c = new Client(base);
+    await expect(Socket.open(port, '')).rejects.toThrow('ws 401');
+    await c.req('POST', '/api/session', {});
+    await expect(Socket.open(port, c.cookie, 'https://evil.example')).rejects.toThrow('ws 403');
+    const s = await Socket.open(port, c.cookie);
+    expect((await s.wait('welcome')).user.kind).toBe('guest');
+    s.close();
+  });
+
+  it('建房、補電腦、開局、送出合法指令；進行中拿不到重播與 seed（P-REC-02）', async () => {
+    const { base, port } = await boot();
+    const c = new Client(base);
+    const me = (await c.req('POST', '/api/session', {})).json.user;
+    const room = (await c.req('POST', '/api/rooms', { settings })).json;
+    expect(room.code).toMatch(/^[A-Z2-9]{6}$/);
+    expect((await c.req('GET', `/api/rooms/by-code/${room.code.toLowerCase()}`)).json.roomId).toBe(room.roomId);
+    const s = await Socket.open(port, c.cookie);
+    await s.wait('welcome');
+    s.send({ type: 'room.join', roomId: room.roomId });
+    await s.wait('room.state', (m) => m.room.seats[0]!.user?.id === me.id);
+    s.send({ type: 'room.start', roomId: room.roomId });
+    const first = await s.wait('view');
+    expect(first.viewer).toEqual({ kind: 'seat', seat: 0 });
+    expect(JSON.stringify(first)).not.toContain('seed');
+    expect((await c.req('GET', `/api/matches/${first.matchId}/replay`)).status).toBe(404);
+
+    // 用跟前端一樣的方式：拿 view 算出合法指令後送出（D-PLAT-14）
+    let acted = 0;
+    for (let i = 0; i < 40 && acted < 3; i++) {
+      const v = s.msgs.filter((m): m is Extract<ServerMsg, { type: 'view' }> => m.type === 'view').at(-1)!;
+      const mine = v.pending.find((p) => p.seat === 0);
+      if (!mine || v.queued) {
+        await s.wait('view', (m) => m.version > v.version || (!!m.pending.length && !m.queued && m !== v));
+        continue;
+      }
+      const legal = fogport.legal(v.view as never, 0) as unknown[];
+      const commandId = randomUUID();
+      s.send({ type: 'cmd', commandId, matchId: v.matchId, expectedVersion: v.version, payload: legal[0] });
+      const res = await Promise.race([s.wait('ack', (m) => m.commandId === commandId), s.wait('queued', (m) => m.commandId === commandId), s.wait('reject', (m) => m.commandId === commandId)]);
+      expect(res.type).not.toBe('reject');
+      acted++;
+      await s.wait('view', (m) => m.version > v.version || (res.type === 'queued' && m.version === v.version && !!m.queued));
+    }
+    expect(acted).toBeGreaterThan(0);
+
+    // 舊版本號的指令被拒絕並要求重新同步
+    const commandId = randomUUID();
+    s.send({ type: 'cmd', commandId, matchId: first.matchId, expectedVersion: 0, payload: {} });
+    const rej = await s.wait('reject', (m) => m.commandId === commandId);
+    expect(rej).toMatchObject({ resync: true });
+    s.close();
+  });
+
+  it('重啟：進行中的對局從資料庫恢復，重新連線拿到同一個版本（D-PLAT-10）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fogport-'));
+    dirs.push(dir);
+    const url = `sqlite:${join(dir, 'test.db')}`;
+    const a = await boot(url);
+    const c = new Client(a.base);
+    await c.req('POST', '/api/session', {});
+    const room = (await c.req('POST', '/api/rooms', { settings })).json;
+    const s = await Socket.open(a.port, c.cookie);
+    await s.wait('welcome');
+    s.send({ type: 'room.join', roomId: room.roomId });
+    await s.wait('room.state');
+    s.send({ type: 'room.start', roomId: room.roomId });
+    const v1 = await s.wait('view');
+    await new Promise((r) => setTimeout(r, 200));
+    const last = s.msgs.filter((m): m is Extract<ServerMsg, { type: 'view' }> => m.type === 'view').at(-1)!;
+    s.close();
+    await a.server.close();
+    servers.splice(servers.indexOf(a.server), 1);
+
+    const b = await boot(url);
+    const s2 = await Socket.open(b.port, c.cookie);
+    const welcome = await s2.wait('welcome');
+    expect(welcome.activeMatch).toEqual({ matchId: v1.matchId, roomId: room.roomId });
+    s2.send({ type: 'hello', resume: { matchId: v1.matchId, lastVersion: last.version } });
+    const v2 = await s2.wait('view');
+    expect(v2.version).toBeGreaterThanOrEqual(last.version);
+    expect(v2.matchId).toBe(v1.matchId);
+    s2.close();
+  });
+});
+
+describe('bot worker pool（P-BOT-01）', () => {
+  it('在 worker thread 裡算出合法指令', async () => {
+    // 沒有 GAMES_DIR 的非 production 環境：worker 用 workspace 內的遊戲原始碼
+    const pool = new WorkerBotPool(1, silentLogger, { production: false });
+    try {
+      const s = fogport.setup('fogport/brisk@1', {}, 4, new Uint8Array(32).fill(7));
+      const p = fogport.pending(s)[0]!;
+      const view = fogport.view(s, seatViewer(p.seat));
+      const legal = fogport.legal(view, p.seat) as unknown[];
+      const cmd = await pool.decide({ gameId: 'fogport', rulesVersion: fogport.rulesVersion, level: 'normal', view, seat: p.seat, legal, budgetMs: 100, rngSeed: Array(32).fill(1) });
+      expect(legal.map((x) => JSON.stringify(x))).toContain(JSON.stringify(cmd));
+    } finally {
+      await pool.close();
+    }
+  });
+});

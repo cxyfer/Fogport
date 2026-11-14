@@ -21,10 +21,12 @@ Browser ──HTTP/WS──▶ apps/server
                        ├─ rating     結算、OpenSkill、排行榜
                        ├─ records    對局紀錄、重播
                        └─ store      Kysely（Postgres／SQLite）
-GameRegistry ◀── games/* 匯出的 GameModule
+GameRegistry ◀── GAMES_DIR/*：遊戲套件（ADR-0005、GAME_MODULE §9）
 ```
 
 依賴方向：`match` 只依賴 GameModule 介面。平台的任何模組都不 import 特定遊戲的型別。
+
+遊戲以遊戲套件的形式在啟動時載入，平台的建置產物不含任何遊戲程式碼（ADR-0005）。遊戲套件和平台在同一個行程裡執行，必須是受信任的程式碼。
 
 ## 3. 帳號與身分（P-ID）
 
@@ -200,8 +202,9 @@ GameRegistry ◀── games/* 匯出的 GameModule
 
 ## 13. 部署與維運
 
-- 單一 Docker image；提供 `docker-compose.yml`（SQLite volume）和 `docker-compose.postgres.yml`
-- 設定都走環境變數：`PORT`、`DATABASE_URL`、`PUBLIC_ORIGIN`、`OAUTH_GOOGLE_*`、`OAUTH_DISCORD_*`、`SMTP_*`、`SEED_ENCRYPTION_KEY`
+- 平台 image 不含遊戲；遊戲套件放在 `GAMES_DIR`（image 內預設 `/app/games`），每個子目錄一款遊戲（ADR-0005）
+- Dockerfile 提供兩個 stage：`platform`（不含遊戲）與 `bundled`（platform 加上 repo 內的遊戲，預設）；`docker-compose.yml`（SQLite volume）和 `docker-compose.postgres.yml` 預設用 `bundled`
+- 設定都走環境變數：`PORT`、`DATABASE_URL`、`PUBLIC_ORIGIN`、`GAMES_DIR`、`OAUTH_GOOGLE_*`、`OAUTH_DISCORD_*`、`SMTP_*`、`SEED_ENCRYPTION_KEY`
 - 提供 `/healthz`；log 採結構化 JSON
 - 優雅關機：停止接收新指令，處理完佇列，寫入快照
 - 文件化備份方式：SQLite 線上備份、`pg_dump`

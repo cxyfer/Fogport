@@ -14,7 +14,7 @@
 - 資料庫：正式環境用 Postgres，開發和小型自架用 SQLite；存取層用 Kysely，兩種方言都支援，migration 也用 Kysely
 - 前端：React 19 + Vite；動畫用 Motion；樣式用 CSS Modules 搭配 CSS 變數設計 token
 - 測試：vitest 跑單元測試和 fixture，fast-check 跑 property-based 測試，Playwright 跑 E2E 和視覺回歸
-- 部署：單一 Docker image
+- 部署：單一 Docker image（已由 ADR-0005 取代：平台 image 不含遊戲，遊戲以遊戲套件在啟動時載入）
 
 ### 目錄配置
 

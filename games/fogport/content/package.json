@@ -1,0 +1,13 @@
+{
+  "name": "@fogport/content",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "print-deck": "tsx scripts/print-deck.ts",
+    "gen-doc": "tsx scripts/gen-content-doc.ts",
+    "seed-search": "tsx scripts/seed-search.ts"
+  }
+}

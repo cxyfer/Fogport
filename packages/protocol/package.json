@@ -1,0 +1,12 @@
+{
+  "name": "@platform/protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./phrases": "./src/phrases.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

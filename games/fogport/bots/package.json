@@ -1,0 +1,16 @@
+{
+  "name": "@fogport/bots",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "sim": "tsx scripts/sim.ts"
+  },
+  "dependencies": {
+    "@fogport/content": "workspace:*",
+    "@fogport/rules": "workspace:*",
+    "@platform/game-sdk": "workspace:*"
+  }
+}

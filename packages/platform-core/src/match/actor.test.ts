@@ -231,9 +231,12 @@ describe('MatchActor：斷線、代打與恢復（P-MATCH-20～24、P-MATCH-05�
   it('伺服器重啟：用最新快照加上之後的指令恢復，state 完全相同', async () => {
     const w = await world({ snapshotEvery: 7, allBotStep: 100 });
     const m = await startMatch(w, bots(5));
-    for (let i = 0; i < 30; i++) await w.clock.advance(100);
+    // 快照（每 7 版一張）之後還要有指令，才測得到「快照＋之後的指令」；一到就停：
+    // 固定快轉太久的話，全電腦的對局可能已經打完（曾因此偶發失敗）
+    for (let i = 0; i < 300 && m.version < 10 && m.status === 'playing'; i++) await w.clock.advance(100);
     await m.idle();
     expect(m.status).toBe('playing');
+    expect(m.version).toBeGreaterThanOrEqual(10);
     const row = await w.db.selectFrom('matches').selectAll().where('id', '=', m.id).executeTakeFirstOrThrow();
     const loaded = await MatchActor.load(w.deps, {}, row);
     expect(loaded.version).toBe(m.version);

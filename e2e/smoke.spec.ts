@@ -10,18 +10,23 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
-test('訪客自動建立帳號並看到大廳', async ({ page }) => {
+test('訪客自動建立帳號，從平台首頁進入遊戲大廳', async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: '霧港', level: 1 })).toBeVisible();
+  // 平台首頁（D-PLAT-37）：標題是平台名稱，列出安裝的遊戲
+  await expect(page.getByRole('heading', { name: 'DDDDD', level: 1 })).toBeVisible();
+  await expect(page).toHaveTitle('DDDDD');
   await expect(page.getByText(/歡迎，訪客\d+/)).toBeVisible();
   await expect(page.locator('.conn--open')).toBeAttached();
+  await page.locator('.game-list__item', { hasText: '霧港' }).getByRole('link', { name: '前往大廳' }).click();
+  await expect(page).toHaveURL(/\/fogport$/);
+  await expect(page.getByRole('heading', { name: '霧港', level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test('練習賽：開局、選角、輪到自己時可以送出指令', async ({ page }) => {
   const errors = collectErrors(page);
-  await page.goto('/');
+  await page.goto('/fogport');
   await page.getByRole('button', { name: '開始練習' }).click();
   await expect(page).toHaveURL(/\/room\/[^?]+$/);
   await expect(page.locator('.fp-table')).toBeVisible({ timeout: 20_000 });
@@ -47,7 +52,7 @@ test('練習賽：開局、選角、輪到自己時可以送出指令', async ({
 });
 
 test('語系切換與規則頁', async ({ page }) => {
-  await page.goto('/rules');
+  await page.goto('/fogport/rules');
   await expect(page.getByRole('heading', { name: '勝利條件' })).toBeVisible();
   await page.getByRole('button', { name: '設定' }).click();
   await page.getByLabel('語言').selectOption('en');

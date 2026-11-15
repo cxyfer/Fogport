@@ -121,6 +121,8 @@ function gameHeadTags(games: LoadedGame[]): string {
   ].join('');
 }
 
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
 const HEARTBEAT_MS = 15_000; // P-RT-03
 const DEAD_AFTER_MS = 45_000;
 const PURGE_EVERY_MS = 6 * 3600_000;
@@ -266,6 +268,20 @@ export async function createFogportServer(opts: ServerOptions): Promise<FogportS
     if (c.res.headers.get('content-type')?.includes('text/html')) c.header('Content-Security-Policy', CSP);
   });
 
+  // 遊戲的子網域是別名（D-OPS-03）：<gameId>.<PUBLIC_ORIGIN 主機> 一律 301 轉回主網域，
+  // 讓 session cookie、Origin 檢查與 OAuth callback 都只有一個網域。首頁轉到 /<gameId>，其他路徑原樣轉過去
+  const publicHost = new URL(env.PUBLIC_ORIGIN).hostname;
+  const gameIds = new Set(games.map((g) => g.id));
+  app.use('*', async (c, next) => {
+    const raw = (env.TRUST_PROXY && c.req.header('x-forwarded-host')?.split(',')[0]?.trim()) || c.req.header('host') || '';
+    const host = raw.replace(/:\d+$/, '').toLowerCase();
+    const sub = host.endsWith(`.${publicHost}`) ? host.slice(0, -publicHost.length - 1) : null;
+    if (!sub || !gameIds.has(sub) || !['GET', 'HEAD'].includes(c.req.method)) return next();
+    const url = new URL(c.req.url);
+    const path = url.pathname === '/' ? `/${sub}` : url.pathname;
+    return c.redirect(`${env.PUBLIC_ORIGIN}${path}${url.search}`, 301);
+  });
+
   app.get('/healthz', async (c) => {
     try {
       await sql`select 1`.execute(db);
@@ -294,6 +310,7 @@ export async function createFogportServer(opts: ServerOptions): Promise<FogportS
 
   app.get('/api/config', async (c) => {
     const cfg: PublicConfig = {
+      platform: { name: env.PLATFORM_NAME },
       oauth: { google: !!oauth.google, discord: !!oauth.discord },
       email: identity.emailEnabled,
       games: registry.list().map((g) => ({
@@ -589,11 +606,13 @@ export async function createFogportServer(opts: ServerOptions): Promise<FogportS
   if (webDist && existsSync(resolve(webDist, 'index.html'))) {
     const indexPath = resolve(webDist, 'index.html');
     const gameTags = gameHeadTags(games);
+    const title = `<title>${escapeHtml(env.PLATFORM_NAME)}</title>`;
     // index.html 不快取，且每次讀檔：重新建置前端後不必重啟伺服器。
-    // 注入遊戲清單與 modulepreload，前端開機時不必再問一次 API（D-PLAT-32）
+    // 注入平台名稱、遊戲清單與 modulepreload，前端開機時不必再問一次 API（D-PLAT-32、D-PLAT-36）
     const serveIndex = (c: C) => {
       c.header('Cache-Control', 'no-cache');
-      return c.html(readFileSync(indexPath, 'utf8').replace('</head>', `${gameTags}</head>`));
+      const html = readFileSync(indexPath, 'utf8').replace(/<title>[^<]*<\/title>/, title);
+      return c.html(html.replace('</head>', `${gameTags}</head>`));
     };
     // `/` 與 `/index.html` 要先攔下來，不能讓 serveStatic 直接送出沒有注入的檔案
     app.get('/', serveIndex);

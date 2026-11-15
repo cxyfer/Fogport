@@ -1,5 +1,7 @@
 # 霧港 Fogport
 
+平台正式名稱是 **DDDDD**（`ddddd.app`，讀作 Five D；五個 D 是 Deal · Draw · Deduce · Decide · Duel），《霧港》放在 `ddddd.app/fogport`。平台名稱由 `PLATFORM_NAME` 設定，repo、套件與 Docker 名稱沿用開發代號 fogport（D-PLAT-36、D-OPS-03）。
+
 伺服器權威的瀏覽器桌遊平台，提供訪客／會員登入、房間與快速配對、人機對戰、觀戰、聊天、賽後重播、積分與排行榜。第一款遊戲是原創的隱藏陣營情報傳遞遊戲《霧港》（1930 年代港都諜報），支援 3–9 人、兩套規則組（輕快、經典）、三種強度的電腦玩家，介面有繁體中文與英文。
 
 實作過程中的所有判斷記在 [docs/DECISIONS.md](docs/DECISIONS.md)，最後一節「待你複核的觀察」是需要人決定的平衡問題。
@@ -43,7 +45,8 @@ Dockerfile 有兩個 target：
 ```bash
 cp .env.example .env
 # 至少設定：
-#   PUBLIC_ORIGIN=https://fogport.example.com
+#   PUBLIC_ORIGIN=https://ddddd.app
+#   PLATFORM_NAME=DDDDD                                  ← 測試站可以用別的名字，例如 DDDDD Dev
 #   SEED_ENCRYPTION_KEY=<openssl rand -hex 32 的輸出>   ← 務必保存：遺失後舊對局無法重播
 #   POSTGRES_PASSWORD=<…>                               ← 只有 Postgres 版需要
 
@@ -64,7 +67,7 @@ docker build --target platform -t fogport-platform .
 # 做法一：掛載遊戲目錄。更新遊戲＝換掉目錄內容後重啟 container
 pnpm build:games                       # 輸出到 dist/games/<id>/
 docker run -d -p 3000:3000 -v fogport-data:/data -v "$PWD/dist/games:/app/games:ro" \
-  -e PUBLIC_ORIGIN=https://fogport.example.com -e SEED_ENCRYPTION_KEY=<64 位 hex> fogport-platform
+  -e PUBLIC_ORIGIN=https://ddddd.app -e PLATFORM_NAME=DDDDD -e SEED_ENCRYPTION_KEY=<64 位 hex> fogport-platform
 # 不要直接用 --env-file .env：.env.example 裡的 NODE_ENV、DATA_DIR 是開發用值，會蓋掉 image 的設定
 
 # 做法二：在平台 image 上疊一層只放遊戲套件的 image
@@ -75,6 +78,20 @@ docker run -d -p 3000:3000 -v fogport-data:/data -v "$PWD/dist/games:/app/games:
 - 平台啟動時檢查每個套件：`format` 必須等於平台支援的版本，目錄名稱必須等於遊戲 id。不合格的套件會被跳過並記在 log（`game package skipped`），其他遊戲照常上架。
 - 遊戲套件和平台跑在同一個行程、權限相同，只能放自己建置或信任的套件。
 - 拿掉遊戲的舊規則版本後，用那個版本開局、還沒結束的對局會在重啟時暫停（D-PLAT-10）。
+
+### 網域
+
+平台只用一個網域（`PUBLIC_ORIGIN`），每款遊戲在 `/<gameId>`。遊戲子網域只是別名：伺服器收到 `fogport.ddddd.app` 的請求會 301 轉到 `https://ddddd.app/fogport`（D-OPS-03），所以登入狀態、OAuth callback 都只需要設定主網域。反向代理要把子網域也轉給平台，並保留 `Host`（或送 `X-Forwarded-Host` 且設 `TRUST_PROXY=true`）。Caddy 的例子：
+
+```
+ddddd.app, fogport.ddddd.app {
+  reverse_proxy 127.0.0.1:3000
+}
+```
+
+之後新增遊戲時，在 DNS 和憑證加上 `<gameId>.ddddd.app` 就有對應的別名；不需要別名也可以完全不設定子網域。
+
+### 其他
 
 - 放在反向代理（TLS）後面時設 `TRUST_PROXY=true`，並把 WebSocket（`/ws`）一起轉發。`PUBLIC_ORIGIN` 必須是使用者看到的網址：Origin 檢查、cookie 的 Secure 屬性、OAuth callback、信件連結都以它為準。
 - OAuth callback：`<PUBLIC_ORIGIN>/api/auth/oauth/google/callback`、`<PUBLIC_ORIGIN>/api/auth/oauth/discord/callback`。沒設定的提供者不會顯示。

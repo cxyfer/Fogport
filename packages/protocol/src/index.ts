@@ -199,6 +199,7 @@ export type ServerMsg =
 
 /** 快捷短語（P-CHAT-02）；文字在前端 i18n */
 export { QUICK_PHRASES } from './phrases';
+export { PLATFORM_PATHS } from './routes';
 
 // ─── HTTP ───────────────────────────────────────────────
 
@@ -224,6 +225,8 @@ export const reportBody = z.strictObject({
 });
 
 export interface PublicConfig {
+  /** 平台品牌（PLATFORM_NAME，D-PLAT-36） */
+  platform: { name: string };
   oauth: { google: boolean; discord: boolean };
   email: boolean;
   games: Array<{

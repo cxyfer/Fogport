@@ -114,6 +114,8 @@ interface BotPolicy<V, C> {
 ```ts
 interface GameClientModule<V, C, E> {
   id: string;
+  nameKey: string;                              // 遊戲名稱的 i18n key（平台首頁、頂欄、遊戲大廳）
+  taglineKey?: string;                          // 一句話介紹的 i18n key
   Table: React.ComponentType<TableProps<V, C, E>>;
   RulesHelp: React.ComponentType;
   messages: Record<'zh-TW' | 'en', Messages>;   // 遊戲專屬的 i18n 字串
@@ -171,7 +173,7 @@ fogport/
 ```ts
 interface GameManifest {
   format: 1;                                  // 套件格式版本，必須等於平台的 SDK_VERSION
-  id: string;                                 // 與 GameModule.id 相同，同時是目錄名稱
+  id: string;                                 // 與 GameModule.id 相同，同時是目錄名稱與網址路徑 /<id>
   version: string;                            // 套件版本，只用於顯示與記錄
   server: string;                             // server/ 底下的入口檔名
   client: { script: string; styles: string[] };  // client/ 底下的入口與樣式檔名
@@ -193,7 +195,8 @@ interface GameClientEntry {
 - 前端共用模組：`react`、`react-dom`、`react/jsx-runtime`、`@platform/ui-kit` 一律由平台提供，遊戲不能自己打包一份，否則 hooks 會失效、ui-kit 的 context 也接不起來。用 `@platform/game-build` 的 `buildGamePackage()` 建置時會自動處理。
 - 其他相依（包括 `@platform/game-sdk` 的純函式）由遊戲各自打包。
 - `format` 的大版本綁定共用模組的大版本（目前是 React 19 與 ui-kit v1）。這兩者的介面一改，`format` 就遞增，所有遊戲重新建置。
-- 平台遇到不合法的套件（manifest 格式錯、`format` 不符、目錄名稱與 id 不符、缺檔、入口匯出不對）會跳過並記錄 error，其他遊戲照常載入。
+- 遊戲大廳在 `/<id>`，所以 id 不能跟平台的頂層路徑撞名（`api`、`room`、`admin`……完整清單在 `@platform/protocol/routes` 的 `PLATFORM_PATHS`）。
+- 平台遇到不合法的套件（manifest 格式錯、`format` 不符、目錄名稱與 id 不符、id 跟平台路徑撞名、缺檔、入口匯出不對）會跳過並記錄 error，其他遊戲照常載入。
 - 開發時（workspace 內、沒有設定 `GAMES_DIR`）：平台直接引用遊戲入口的原始碼，不必先建置。
 
 ## 10. 與 katan 的對照（未來接入時參考）

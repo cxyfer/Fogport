@@ -55,6 +55,9 @@ export interface TableProps<V = unknown, C = unknown, E = unknown> {
 
 export interface GameClientModule<V = unknown, C = unknown, E = unknown> {
   id: string;
+  /** 遊戲名稱與一句話介紹的字串 key（在 messages 裡）；平台首頁的遊戲列表與遊戲大廳使用 */
+  nameKey: string;
+  taglineKey?: string;
   Table: ComponentType<TableProps<V, C, E>>;
   RulesHelp: ComponentType<{ locale: Locale; t: TableProps['t'] }>;
   messages: Record<Locale, Messages>;

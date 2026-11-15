@@ -228,10 +228,6 @@ td.num {
   letter-spacing: 0.22em;
   color: var(--brass-300);
 }
-.topbar__name {
-  font-family: var(--font-display);
-  font-weight: 900;
-}
 .topbar__nav {
   display: flex;
   gap: var(--sp-1);
@@ -313,8 +309,7 @@ td.num {
     gap: var(--sp-2);
     padding-inline: var(--sp-3);
   }
-  .topbar__nav,
-  .topbar__name {
+  .topbar__nav {
     display: none;
   }
   .topbar__burger {
@@ -468,6 +463,40 @@ td.num {
   font-family: var(--font-body);
   text-transform: none;
 }
+/* 平台首頁的遊戲列表（D-PLAT-37） */
+.game-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.game-list__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3) var(--sp-4);
+  padding: var(--sp-3) 0;
+  border-bottom: var(--hairline);
+}
+.game-list__item:last-child {
+  border-bottom: 0;
+}
+.game-list__main {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.game-list__name {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-xl);
+}
+.game-list__main p {
+  margin: 0 0 var(--sp-2);
+}
+.hero__links {
+  position: relative;
+  z-index: 1;
+  margin: var(--sp-3) 0 0;
+}
+
 .room-list {
   list-style: none;
   margin: 0;

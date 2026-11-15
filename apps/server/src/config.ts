@@ -8,6 +8,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   HOST: z.string().default('0.0.0.0'),
+  /** 平台名稱：頂欄、頁面標題、信件寄件人與主旨都用它（D-PLAT-36）；開發與正式環境可以設不同名字 */
+  PLATFORM_NAME: z.string().trim().min(1).max(40).default('DDDDD'),
   /** `sqlite:./data/fogport.db`、`postgres://…`；沒有前綴且以 .db 結尾也視為 SQLite */
   DATABASE_URL: z.string().default('sqlite:./data/fogport.db'),
   /** 對外網址：OAuth callback、信件連結、Origin 檢查都以它為準 */
@@ -25,7 +27,8 @@ const schema = z.object({
   SMTP_SECURE: z.stringbool().default(false),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  SMTP_FROM: z.string().default('Fogport <no-reply@localhost>'),
+  /** 不設就用 `<PLATFORM_NAME> <no-reply@<PUBLIC_ORIGIN 的主機名>>` */
+  SMTP_FROM: z.string().optional(),
   /** 沒有 SMTP 時把信件印到 log（預設只在非 production 開啟，D-PLAT-16） */
   MAIL_TO_LOG: z.stringbool().optional(),
   /** 已驗證的這些 Email 會被設成管理員（逗號分隔） */
@@ -40,7 +43,7 @@ const schema = z.object({
   DATA_DIR: z.string().default('./data'),
 });
 
-export type Env = z.infer<typeof schema>;
+export type Env = Omit<z.infer<typeof schema>, 'SMTP_FROM'> & { SMTP_FROM: string };
 
 export interface Config {
   env: Env;
@@ -62,7 +65,7 @@ export function loadConfig(raw: NodeJS.ProcessEnv = process.env): Config {
   const publicOrigin = new URL(env.PUBLIC_ORIGIN).origin;
   const allowedOrigins = new Set([publicOrigin, ...env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)]);
   return {
-    env: { ...env, PUBLIC_ORIGIN: publicOrigin },
+    env: { ...env, PUBLIC_ORIGIN: publicOrigin, SMTP_FROM: env.SMTP_FROM ?? `${JSON.stringify(env.PLATFORM_NAME)} <no-reply@${new URL(publicOrigin).hostname}>` },
     production,
     allowedOrigins,
     secureCookies: publicOrigin.startsWith('https://'),
@@ -76,7 +79,7 @@ export function loadConfig(raw: NodeJS.ProcessEnv = process.env): Config {
  * production 必須提供金鑰；開發環境沒有提供時，產生一把存在資料夾裡，
  * 重啟後還能解開舊對局的 seed（D-PLAT-19）。
  */
-function resolveSeedKey(env: Env, production: boolean): string {
+function resolveSeedKey(env: z.infer<typeof schema>, production: boolean): string {
   if (env.SEED_ENCRYPTION_KEY) return env.SEED_ENCRYPTION_KEY;
   if (production) throw new Error('SEED_ENCRYPTION_KEY is required in production (32 bytes, hex or base64)');
   if (env.NODE_ENV === 'test') return '00'.repeat(32);

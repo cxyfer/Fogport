@@ -2,11 +2,12 @@ import type { Messages } from '@platform/ui-kit';
 
 /** 平台介面字串（PRD G8：繁中與英文完全對等，由 i18n.test.ts 檢查） */
 const zh: Messages = {
-  'app.name': '霧港',
-  'app.tagline': '1930 年代港都的諜報桌遊：一張紙條決定誰活下來',
   'app.skip': '跳到主要內容',
+  'platform.tagline': '和朋友或電腦一起玩桌遊：開房、快速配對、觀戰與賽後重播',
+  // 平台名稱 DDDDD 的五個 D（D-PLAT-36）；裝飾字體只有拉丁字母，兩種語系都用英文
+  'platform.motto': 'DEAL · DRAW · DEDUCE · DECIDE · DUEL',
 
-  'nav.lobby': '大廳',
+  'nav.home': '首頁',
   'nav.leaderboard': '排行榜',
   'nav.profile': '個人頁',
   'nav.rules': '規則',
@@ -48,6 +49,11 @@ const zh: Messages = {
   'conn.open': '已連線',
   'conn.closed': '連線中斷，正在重新連線…',
 
+  'home.games': '遊戲',
+  'home.gamesEmpty': '這個平台目前沒有安裝任何遊戲。',
+  'home.enter': '前往大廳',
+  'home.seatsRange': '{min}–{max} 人',
+  'home.rulesLink': '規則說明',
   'home.welcome': '歡迎，{name}',
   'home.guestHint': '你目前是訪客。綁定 Google、Discord 或 Email 後就能玩積分局，戰績會保留。',
   'home.bind': '綁定帳號',
@@ -357,11 +363,11 @@ const zh: Messages = {
 };
 
 const en: Messages = {
-  'app.name': 'Fogport',
-  'app.tagline': 'A 1930s harbor-city spy card game where one slip of paper decides who survives',
   'app.skip': 'Skip to main content',
+  'platform.tagline': 'Board games with friends or bots: rooms, quick match, spectating and replays',
+  'platform.motto': 'DEAL · DRAW · DEDUCE · DECIDE · DUEL',
 
-  'nav.lobby': 'Lobby',
+  'nav.home': 'Home',
   'nav.leaderboard': 'Leaderboard',
   'nav.profile': 'Profile',
   'nav.rules': 'Rules',
@@ -403,6 +409,11 @@ const en: Messages = {
   'conn.open': 'Connected',
   'conn.closed': 'Connection lost. Reconnecting…',
 
+  'home.games': 'Games',
+  'home.gamesEmpty': 'No games are installed on this platform yet.',
+  'home.enter': 'Go to lobby',
+  'home.seatsRange': '{min}–{max} players',
+  'home.rulesLink': 'How to play',
   'home.welcome': 'Welcome, {name}',
   'home.guestHint': 'You are playing as a guest. Link Google, Discord or an email to play ranked; your record is kept.',
   'home.bind': 'Link an account',

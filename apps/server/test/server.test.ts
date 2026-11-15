@@ -143,7 +143,7 @@ describe('HTTP 與安全（P-ID-01、P-ID-02、P-ID-08）', () => {
     const dist = mkdtempSync(join(tmpdir(), 'fp-web-'));
     dirs.push(dist);
     mkdirSync(join(dist, 'assets'));
-    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>v1</title>');
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title></title><p>v1</p>');
     writeFileSync(join(dist, 'assets', 'app-1.js'), 'export {}');
     const { base } = await boot('sqlite::memory:', { WEB_DIST: dist });
     const page = await fetch(`${base}/room/abc`);
@@ -167,7 +167,7 @@ describe('HTTP 與安全（P-ID-01、P-ID-02、P-ID-08）', () => {
     expect(brotliDecompressSync(raw.body).toString()).toBe('export {}');
     expect((await fetch(`${base}/assets/app-0.js`)).status).toBe(404);
     // 重新建置前端後不必重啟；index.html 一律不快取
-    writeFileSync(join(dist, 'index.html'), '<!doctype html><title>v2</title>');
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><title></title><p>v2</p>');
     for (const path of ['/', '/index.html', '/u/someone']) {
       const r = await fetch(base + path);
       expect(r.headers.get('cache-control')).toBe('no-cache');

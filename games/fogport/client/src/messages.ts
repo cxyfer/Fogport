@@ -3,6 +3,7 @@ import type { Messages } from '@platform/ui-kit';
 /** 《霧港》介面字串；卡牌、人物、技能等內容文字在 @fogport/content 的 CONTENT_TEXT */
 const zh: Messages = {
   'fogport.name': '霧港',
+  'fogport.tagline': '1930 年代港都的諜報桌遊：一張紙條決定誰活下來',
   'fogport.ruleset.brisk': '輕快',
   'fogport.ruleset.classic': '經典',
   'fogport.option.revealToEliminated': '出局者可以看到全部資訊',
@@ -182,6 +183,7 @@ const zh: Messages = {
 
 const en: Messages = {
   'fogport.name': 'Fogport',
+  'fogport.tagline': 'A 1930s harbor-city spy card game where one slip of paper decides who survives',
   'fogport.ruleset.brisk': 'Brisk',
   'fogport.ruleset.classic': 'Classic',
   'fogport.option.revealToEliminated': 'Eliminated players see everything',

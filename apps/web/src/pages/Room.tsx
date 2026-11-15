@@ -112,7 +112,7 @@ function WaitingRoom({ room }: { room: RoomState }) {
             variant="ghost"
             onClick={() => {
               send({ type: 'room.leave', roomId: room.id });
-              navigate('/');
+              navigate(`/${room.settings.gameId}`);
             }}
           >
             {t('room.leave')}

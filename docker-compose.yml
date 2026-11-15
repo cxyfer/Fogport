@@ -1,5 +1,5 @@
 # SQLite 版（SPEC §13）：資料庫與 seed 金鑰以外的狀態都在 fogport-data volume
-#   SEED_ENCRYPTION_KEY=$(openssl rand -hex 32) PUBLIC_ORIGIN=https://fogport.example.com docker compose up -d
+#   SEED_ENCRYPTION_KEY=$(openssl rand -hex 32) PUBLIC_ORIGIN=https://ddddd.app docker compose up -d
 # 其他設定（OAuth、SMTP、ADMIN_EMAILS…）寫在 .env，參考 .env.example
 services:
   fogport:

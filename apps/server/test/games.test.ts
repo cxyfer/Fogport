@@ -1,5 +1,6 @@
 // 遊戲套件載入（ADR-0005、GAME_MODULE §9）：用一款純 JS 的玩具遊戲模擬「平台以外建置的遊戲套件」
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { silentLogger, type Logger } from '@platform/core';
@@ -81,6 +82,7 @@ describe('遊戲套件載入（ADR-0005）', () => {
     writePackage({ dir, name: 'nomodules', manifest: { id: 'nomodules' }, server: 'export default {};' });
     writePackage({ dir, name: 'noclient', manifest: { id: 'noclient' }, clientFiles: [] });
     writePackage({ dir, name: 'escape', manifest: { id: 'escape', server: '../../evil.js' } });
+    writePackage({ dir, name: 'admin', manifest: { id: 'admin' } }); // 跟平台路徑 /admin 撞名（D-PLAT-37）
     mkdirSync(join(dir, 'empty'));
     mkdirSync(join(dir, '.cache'));
     writeFileSync(join(dir, 'README.txt'), 'not a game');
@@ -93,7 +95,8 @@ describe('遊戲套件載入（ADR-0005）', () => {
     const skipped = Object.fromEntries(
       lines.filter((l) => l.msg === 'game package skipped').map((l) => [String(l.data?.dir).split(/[\\/]/).pop(), String(l.data?.error)]),
     );
-    expect(Object.keys(skipped).sort()).toEqual(['empty', 'escape', 'future', 'noclient', 'nomodules', 'renamed']);
+    expect(Object.keys(skipped).sort()).toEqual(['admin', 'empty', 'escape', 'future', 'noclient', 'nomodules', 'renamed']);
+    expect(skipped.admin).toMatch(/reserved by the platform/);
     expect(skipped.future).toMatch(/unsupported package format/);
     expect(skipped.renamed).toMatch(/does not match game id/);
     expect(skipped.nomodules).toMatch(/modules/);
@@ -181,5 +184,61 @@ describe('平台提供遊戲套件（D-PLAT-32、D-PLAT-34）', () => {
     expect(bad.status).toBe(400);
     expect(((await bad.json()) as { error: string }).error).toBe('nickname-reserved');
     expect((await rename('霧港偵探')).status).toBe(200);
+  });
+});
+
+/** 用 node:http 送請求，才能自訂 Host 標頭 */
+function rawGet(port: number, path: string, host: string, method = 'GET'): Promise<{ status: number; location?: string }> {
+  return new Promise((ok, fail) => {
+    const req = request({ host: '127.0.0.1', port, path, method, headers: { host } }, (res) => {
+      res.resume();
+      ok({ status: res.statusCode ?? 0, location: res.headers.location });
+    });
+    req.on('error', fail);
+    req.end();
+  });
+}
+
+describe('平台名稱與網址（D-PLAT-36、D-PLAT-37、D-OPS-03）', () => {
+  it('PLATFORM_NAME 決定預設寄件人；明確設定的 SMTP_FROM 優先', () => {
+    const base = { NODE_ENV: 'test', DATABASE_URL: 'sqlite::memory:' } as const;
+    expect(loadConfig(base).env.PLATFORM_NAME).toBe('DDDDD');
+    expect(loadConfig(base).env.SMTP_FROM).toBe('"DDDDD" <no-reply@localhost>');
+    expect(loadConfig({ ...base, PLATFORM_NAME: 'Dev 平台', PUBLIC_ORIGIN: 'https://ddddd.app' }).env.SMTP_FROM).toBe('"Dev 平台" <no-reply@ddddd.app>');
+    expect(loadConfig({ ...base, SMTP_FROM: 'Ops <ops@example.com>' }).env.SMTP_FROM).toBe('Ops <ops@example.com>');
+    expect(() => loadConfig({ ...base, PLATFORM_NAME: '  ' })).toThrow(/PLATFORM_NAME/);
+  });
+
+  it('首頁注入平台名稱；遊戲子網域 301 轉回主網域', async () => {
+    const games = tmp();
+    writePackage({ dir: games, name: 'toy' });
+    const web = tmp();
+    writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title></title></head><body></body></html>');
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'sqlite::memory:',
+      PUBLIC_ORIGIN: ORIGIN,
+      BOT_WORKERS: '0',
+      WEB_DIST: web,
+      GAMES_DIR: games,
+      PLATFORM_NAME: 'D<&>"',
+    });
+    const server = await createFogportServer({ config, log: silentLogger, mailer: null });
+    servers.push(server);
+    const port = await server.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${port}`;
+
+    // 名稱要轉義，不能變成 HTML
+    expect(await (await fetch(`${base}/toy`)).text()).toContain('<title>D&#60;&#38;&#62;&#34;</title>');
+    const cfg = (await (await fetch(`${base}/api/config`)).json()) as { platform: { name: string } };
+    expect(cfg.platform.name).toBe('D<&>"');
+
+    // 子網域首頁轉到 /<gameId>，其他路徑原樣轉過去；轉址目標永遠是 PUBLIC_ORIGIN
+    expect(await rawGet(port, '/', 'toy.localhost:3000')).toEqual({ status: 301, location: `${ORIGIN}/toy` });
+    expect(await rawGet(port, '/room/abc?watch=1', 'TOY.localhost')).toEqual({ status: 301, location: `${ORIGIN}/room/abc?watch=1` });
+    // 不是已安裝遊戲的子網域、主網域本身、會改變狀態的請求都不轉
+    expect((await rawGet(port, '/', 'other.localhost')).status).toBe(200);
+    expect((await rawGet(port, '/', 'localhost:5173')).status).toBe(200);
+    expect((await rawGet(port, '/api/session', 'toy.localhost', 'POST')).status).toBe(403);
   });
 });

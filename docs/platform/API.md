@@ -5,6 +5,8 @@
 ## 1. 共通規則
 
 - 所有 API 同源：前端與 API 由同一個伺服器提供（開發時 Vite 代理 `/api`、`/ws` 到 3000）。
+- 前端路由：`/` 平台首頁、`/<gameId>` 遊戲大廳、`/<gameId>/rules` 遊戲規則，其餘是平台層級的頁面（D-PLAT-37）。平台佔用的頂層路徑見 `@platform/protocol/routes`。
+- 遊戲子網域 `<gameId>.<PUBLIC_ORIGIN 主機>` 的 GET／HEAD 一律 301 轉回 `PUBLIC_ORIGIN`：首頁轉 `/<gameId>`，其他路徑原樣（D-OPS-03）。
 - 身分用 HttpOnly session cookie：`fp_sid`；`PUBLIC_ORIGIN` 是 https 時改名為 `__Host-fp_sid`（D-PLAT-22）。
 - 會改狀態的請求（POST／PATCH／DELETE）和 WebSocket upgrade 都檢查 `Origin`，只接受 `PUBLIC_ORIGIN` 與 `ALLOWED_ORIGINS`。
 - 請求 body 一律是 JSON，用 strict schema 驗證：多出的欄位也會被拒絕。
@@ -18,9 +20,9 @@
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | GET | `/healthz` | `{ ok, matches }`；資料庫連不上時回 503 |
-| GET | `/api/config` | `PublicConfig`：啟用的 OAuth、是否能寄信、遊戲與規則組清單、目前賽季 |
+| GET | `/api/config` | `PublicConfig`：平台名稱（`platform.name`，D-PLAT-36）、啟用的 OAuth、是否能寄信、遊戲與規則組清單、目前賽季 |
 | GET | `/games/<id>/<檔名>` | 遊戲套件的前端檔案（只提供套件的 `client/`；manifest 與伺服器入口不對外）。檔名帶 hash，`immutable` 長快取，有 `.br`／`.gz` 時依 `Accept-Encoding` 送出；找不到回 404（ADR-0005） |
-| GET | `/`、其他前端路由 | `index.html`，`no-cache`。伺服器在 `</head>` 前注入 `<script type="application/json" id="platform-games">`（遊戲清單：`id`、`version`、`script`、`styles`）、遊戲入口的 `modulepreload` 與樣式連結（D-PLAT-32） |
+| GET | `/`、其他前端路由 | `index.html`，`no-cache`。伺服器把 `<title>` 換成平台名稱，並在 `</head>` 前注入 `<script type="application/json" id="platform-games">`（遊戲清單：`id`、`version`、`script`、`styles`）、遊戲入口的 `modulepreload` 與樣式連結（D-PLAT-32） |
 
 ### 身分（SPEC §3）
 

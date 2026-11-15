@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { GameRegistry, type Logger } from '@platform/core';
 import { SDK_VERSION, gameManifest, type GameServerEntry } from '@platform/game-sdk';
+import { PLATFORM_PATHS } from '@platform/protocol/routes';
 import { DEV_GAMES } from './dev-games';
 
 export interface LoadedGame {
@@ -80,6 +81,8 @@ async function loadPackage(dir: string, name: string): Promise<LoadedGame> {
   const m = parsed.data;
   if (m.format !== SDK_VERSION) throw new Error(`unsupported package format ${m.format} (platform supports ${SDK_VERSION})`);
   if (m.id !== name) throw new Error(`directory name "${name}" does not match game id "${m.id}"`);
+  // 遊戲放在 /<gameId>，不能跟平台自己的路徑撞名（D-PLAT-37）
+  if ((PLATFORM_PATHS as readonly string[]).includes(m.id)) throw new Error(`game id "${m.id}" is reserved by the platform`);
   const clientDir = join(dir, 'client');
   for (const f of [m.client.script, ...m.client.styles]) {
     if (!existsSync(join(clientDir, f))) throw new Error(`client file is missing: ${f}`);

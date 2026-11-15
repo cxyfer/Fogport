@@ -1,25 +1,29 @@
 import type { RoomSettings, RoomSummary } from '@platform/protocol';
 import { Badge, Button, DecoRule, Dialog, Field, Panel, Segmented, Select, TextInput } from '@platform/ui-kit';
 import { useCallback, useEffect, useState } from 'react';
+import { Greeting } from '../components/Greeting';
 import { defaultSettings, RoomSettingsForm } from '../components/RoomSettingsForm';
+import { GAME_CLIENTS } from '../games';
 import { useT } from '../i18n';
 import { ApiError, api } from '../lib/http';
 import { realtime } from '../lib/realtime';
 import { Link, navigate } from '../lib/router';
 import { toast, useStore } from '../state/store';
 
-export function Home() {
+/** 遊戲大廳（/<gameId>，D-PLAT-37）：快速配對、開房、練習與房間列表 */
+export function GameHome({ gameId }: { gameId: string }) {
   const t = useT();
   const me = useStore((s) => s.me)!;
   const config = useStore((s) => s.config)!;
-  const active = useStore((s) => s.activeMatch);
   const queue = useStore((s) => s.queue);
   const room = useStore((s) => s.room);
   const [rooms, setRooms] = useState<RoomSummary[] | null>(null);
   const [filter, setFilter] = useState<string>('');
   const [creating, setCreating] = useState(false);
   const [code, setCode] = useState('');
-  const game = config.games[0]!;
+  // 路由只在 config.games 有這款遊戲時才進來
+  const game = config.games.find((g) => g.id === gameId)!;
+  const client = GAME_CLIENTS[gameId];
   const [qRuleset, setQRuleset] = useState(game.rulesets[0]!.id);
   const [qRanked, setQRanked] = useState(false);
   const [pRuleset, setPRuleset] = useState(game.rulesets[0]!.id);
@@ -28,10 +32,12 @@ export function Home() {
   const canRanked = me.kind === 'member' && (me.emailVerified || me.credentials.some((c) => c !== 'password'));
 
   const load = useCallback(() => {
-    api<RoomSummary[]>('GET', `/api/rooms${filter ? `?rulesetId=${encodeURIComponent(filter)}` : ''}`)
+    const q = new URLSearchParams({ gameId });
+    if (filter) q.set('rulesetId', filter);
+    api<RoomSummary[]>('GET', `/api/rooms?${q}`)
       .then(setRooms)
       .catch(() => setRooms([]));
-  }, [filter]);
+  }, [filter, gameId]);
   useEffect(() => {
     load();
     const h = setInterval(load, 10_000);
@@ -64,11 +70,11 @@ export function Home() {
 
   const practice = () => {
     const rs = game.rulesets.find((r) => r.id === pRuleset)!;
-    void createRoom(defaultSettings(config, { rulesetId: rs.id, seats: Math.min(rs.seats.max, 5), visibility: 'private', botFill: pLevel, windowMode: 'standard' }), '?autostart=1');
+    void createRoom(defaultSettings(config, { gameId, rulesetId: rs.id, seats: Math.min(rs.seats.max, 5), visibility: 'private', botFill: pLevel, windowMode: 'standard' }), '?autostart=1');
   };
   const watch = () => {
     const rs = game.rulesets.find((r) => r.id === pRuleset)!;
-    void createRoom(defaultSettings(config, { rulesetId: rs.id, seats: Math.min(rs.seats.max, 6), visibility: 'private', botFill: pLevel }), '?autostart=1&watch=1');
+    void createRoom(defaultSettings(config, { gameId, rulesetId: rs.id, seats: Math.min(rs.seats.max, 6), visibility: 'private', botFill: pLevel }), '?autostart=1&watch=1');
   };
 
   const joinCode = async () => {
@@ -86,27 +92,16 @@ export function Home() {
     <div className="page home">
       <section className="hero">
         <div className="hero__deco" aria-hidden>
-          <span>FOGPORT</span>
+          <span>{gameId.toUpperCase()}</span>
         </div>
-        <h1 className="hero__title">{t('app.name')}</h1>
-        <p className="hero__tagline">{t('app.tagline')}</p>
-        <p className="hero__welcome">{t('home.welcome', { name: me.name })}</p>
-        {me.kind === 'guest' && (
-          <p className="hero__guest">
-            {t('home.guestHint')}{' '}
-            <Link to="/login" className="link">
-              {t('home.bind')}
-            </Link>
-          </p>
-        )}
-        {active && (
-          <div className="hero__active">
-            <span>{t('home.active')}</span>
-            <Button variant="primary" onClick={() => navigate(`/room/${active.roomId}`)}>
-              {t('home.activeGo')}
-            </Button>
-          </div>
-        )}
+        <h1 className="hero__title">{client ? t(client.nameKey) : gameId}</h1>
+        {client?.taglineKey && <p className="hero__tagline">{t(client.taglineKey)}</p>}
+        <Greeting />
+        <p className="hero__links">
+          <Link to={`/${gameId}/rules`} className="link">
+            {t('home.rulesLink')}
+          </Link>
+        </p>
       </section>
 
       <div className="home__grid">
@@ -256,15 +251,29 @@ export function Home() {
         )}
       </Panel>
 
-      <CreateRoomDialog open={creating} onClose={() => setCreating(false)} onCreate={(s) => void createRoom(s)} canRanked={canRanked} busy={busy} />
+      <CreateRoomDialog gameId={gameId} open={creating} onClose={() => setCreating(false)} onCreate={(s) => void createRoom(s)} canRanked={canRanked} busy={busy} />
     </div>
   );
 }
 
-function CreateRoomDialog({ open, onClose, onCreate, canRanked, busy }: { open: boolean; onClose: () => void; onCreate: (s: RoomSettings) => void; canRanked: boolean; busy: boolean }) {
+function CreateRoomDialog({
+  gameId,
+  open,
+  onClose,
+  onCreate,
+  canRanked,
+  busy,
+}: {
+  gameId: string;
+  open: boolean;
+  onClose: () => void;
+  onCreate: (s: RoomSettings) => void;
+  canRanked: boolean;
+  busy: boolean;
+}) {
   const t = useT();
   const config = useStore((s) => s.config)!;
-  const [s, setS] = useState<RoomSettings>(() => defaultSettings(config));
+  const [s, setS] = useState<RoomSettings>(() => defaultSettings(config, { gameId }));
   return (
     <Dialog
       open={open}

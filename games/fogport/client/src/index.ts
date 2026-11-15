@@ -11,6 +11,8 @@ import './help.css';
 /** 《霧港》前端模組（GAME_MODULE §6） */
 export const fogportClient: GameClientModule<FView, FCmd, FEvent> = {
   id: 'fogport',
+  nameKey: 'fogport.name',
+  taglineKey: 'fogport.tagline',
   Table: FogportTable,
   RulesHelp,
   messages: FOGPORT_MESSAGES,

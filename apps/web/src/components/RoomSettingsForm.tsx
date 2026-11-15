@@ -4,7 +4,7 @@ import { GAME_CLIENTS } from '../games';
 import { useT } from '../i18n';
 
 export function defaultSettings(config: PublicConfig, over: Partial<RoomSettings> = {}): RoomSettings {
-  const g = config.games[0]!;
+  const g = config.games.find((x) => x.id === over.gameId) ?? config.games[0]!;
   const rs = g.rulesets.find((r) => r.id === over.rulesetId) ?? g.rulesets[0]!;
   return {
     gameId: g.id,

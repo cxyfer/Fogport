@@ -8,8 +8,10 @@ import { dismissToast, getState, setErrorHandler, setState, toast, useStore } fr
 import { Admin } from '../pages/Admin';
 import { AssetsPage } from '../pages/Assets';
 import { Forgot, Login, Register, Reset, Verify } from '../pages/Auth';
-import { Home } from '../pages/Home';
+import { GAME_CLIENTS } from '../games';
+import { GameHome } from '../pages/Home';
 import { Leaderboard } from '../pages/Leaderboard';
+import { PlatformHome } from '../pages/PlatformHome';
 import { Profile } from '../pages/Profile';
 import { Replay } from '../pages/Replay';
 import { RoomPage } from '../pages/Room';
@@ -22,12 +24,16 @@ export function App() {
   const locale = useStore((s) => s.locale);
   const reduceMotion = useStore((s) => s.reduceMotion);
   const toasts = useStore((s) => s.toasts);
+  const platformName = useStore((s) => s.config?.platform.name);
   const kitLabels = useMemo(() => ({ close: translate(locale, 'common.close') }), [locale]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
-    document.title = translate(locale, 'app.name');
   }, [locale]);
+  // 平台名稱來自伺服器設定（PLATFORM_NAME，D-PLAT-36）；正式環境的 index.html 已由伺服器先填好 <title>
+  useEffect(() => {
+    if (platformName) document.title = platformName;
+  }, [platformName]);
   useEffect(() => {
     document.documentElement.classList.toggle('reduce-motion', reduceMotion);
   }, [reduceMotion]);
@@ -41,7 +47,7 @@ export function App() {
   if (boot !== 'ok') {
     return (
       <div className="app-boot">
-        <div className="app-boot__logo">FOGPORT</div>
+        {document.title && <div className="app-boot__logo">{document.title}</div>}
         {boot === 'loading' ? (
           <Spinner label={translate(locale, 'common.loading')} />
         ) : (
@@ -72,7 +78,7 @@ export function App() {
 function Routes() {
   const { path } = useLocation();
   let m: Record<string, string> | null;
-  if (path === '/') return <Home />;
+  if (path === '/') return <PlatformHome />;
   if ((m = match('/room/:id', path))) return <RoomPage roomId={m.id!} />;
   if ((m = match('/join/:code', path))) return <JoinByCode code={m.code!} />;
   if (path === '/leaderboard') return <Leaderboard />;
@@ -87,6 +93,18 @@ function Routes() {
   if (path === '/rules') return <Rules />;
   if (path === '/admin') return <Admin />;
   if (path === '/dev/assets') return <AssetsPage />;
+  // 遊戲放在 /<gameId>（D-PLAT-37）；遊戲 id 不會跟上面的平台路徑撞名，伺服器載入時已檢查
+  return <GameRoutes path={path} />;
+}
+
+function GameRoutes({ path }: { path: string }) {
+  const config = useStore((s) => s.config)!;
+  const [, id, sub, ...rest] = path.split('/');
+  const game = config.games.find((g) => g.id === id);
+  if (game && rest.length === 0) {
+    if (sub === undefined || sub === '') return <GameHome key={game.id} gameId={game.id} />;
+    if (sub === 'rules') return <Rules gameId={game.id} />;
+  }
   return <NotFound />;
 }
 
@@ -125,6 +143,7 @@ function TopBar() {
   const t = useT();
   const me = useStore((s) => s.me);
   const conn = useStore((s) => s.conn);
+  const config = useStore((s) => s.config)!;
   const { path } = useLocation();
   const [prefs, setPrefs] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -144,8 +163,17 @@ function TopBar() {
   const links = (
     <>
       <Link to="/" className={path === '/' ? 'is-on' : ''}>
-        {t('nav.lobby')}
+        {t('nav.home')}
       </Link>
+      {config.games.map((g) => {
+        const client = GAME_CLIENTS[g.id];
+        const on = path === `/${g.id}` || path.startsWith(`/${g.id}/`);
+        return (
+          <Link key={g.id} to={`/${g.id}`} className={on ? 'is-on' : ''}>
+            {client ? t(client.nameKey) : g.id}
+          </Link>
+        );
+      })}
       <Link to="/leaderboard" className={path === '/leaderboard' ? 'is-on' : ''}>
         {t('nav.leaderboard')}
       </Link>
@@ -170,9 +198,8 @@ function TopBar() {
       <a href="#main" className="skip-link">
         {t('app.skip')}
       </a>
-      <Link to="/" className="topbar__brand" aria-label={t('app.name')}>
-        <span className="topbar__logo">FOGPORT</span>
-        <span className="topbar__name">{t('app.name')}</span>
+      <Link to="/" className="topbar__brand">
+        <span className="topbar__logo">{config.platform.name}</span>
       </Link>
       <nav className="topbar__nav" aria-label={t('nav.menu')}>
         {links}

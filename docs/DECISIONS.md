@@ -120,6 +120,8 @@
 | D-PLAT-32 | 伺服器回傳 `index.html` 時在 `</head>` 前注入遊戲清單（JSON）、遊戲入口的 `modulepreload` 與樣式連結；`/` 與 `/index.html` 也走同一個處理，不讓靜態檔中介層直接送出未注入的檔案 | 前端開機不必先問 API 才知道要載哪些遊戲，遊戲入口和平台的 JS 並行下載（P-NFR-03） |
 | D-PLAT-33 | 沒設 `GAMES_DIR` 時：開發與測試（tsx、vitest、Vite）直接用 workspace 內的遊戲原始碼；建置後的伺服器自動找 `dist/games`；production 找不到就以零款遊戲啟動並警告。workspace 遊戲清單在正式建置時被換成空的版本（`dev-games.stub.ts`），建置產物不含任何遊戲程式碼 | 開發時改遊戲不必重新建置；正式環境的遊戲來源只有遊戲套件，不會意外用到舊的原始碼 |
 | D-PLAT-34 | 暱稱保留字裡的遊戲名稱（fogport、霧港）從平台移到遊戲套件的 `manifest.reservedNames` | 平台不認識任何遊戲；換遊戲或加遊戲時保留字跟著遊戲走 |
+| D-PLAT-36 | 平台名稱定為 **DDDDD**（網域 ddddd.app，讀作 Five D），名稱就是網域，看到就知道要打什麼網址；五個 D 對應標語 Deal · Draw · Deduce · Decide · Duel（發牌、抽牌、推理、抉擇、對決），顯示在平台首頁。名稱用環境變數 `PLATFORM_NAME` 設定（預設 `DDDDD`，開發環境可以設別的名字，例如 `DDDDD Dev`；標語在 i18n 的 `platform.motto`）：頂欄、平台首頁、頁面標題（伺服器注入 `index.html` 的 `<title>`）、信件主旨前綴與預設寄件人都用它。套件名稱（`@platform/*`、`fogport-platform`）、cookie（`fp_sid`）、預設資料庫檔名、Docker 服務與 volume 名稱維持開發代號，不跟著品牌改 | PRD Q1：平台名稱是 DDDDD.app，開發時可以用別的名稱。使用者看得到的地方才需要品牌；內部名稱改了只會讓既有的開發資料與 session 失效，沒有好處 |
+| D-PLAT-37 | 網址結構：`/` 是平台首頁（列出安裝的遊戲），`/<gameId>` 是遊戲大廳，`/<gameId>/rules` 是該遊戲的規則；房間、對局、重播、個人頁、排行榜維持平台層級的路徑。平台佔用的頂層路徑列在 `@platform/protocol/routes` 的 `PLATFORM_PATHS`，遊戲 id 撞名的套件不載入；前端新增頂層路由要一併登記（`routes.test.ts` 會檢查）。原本大廳寫死 `config.games[0]`，改成依路徑取遊戲，排行榜在零款遊戲時顯示空狀態 | 遊戲放在 `ddddd.app/fogport`（D-OPS-03）；平台可以不裝任何遊戲（ADR-0005），首頁不能假設至少有一款 |
 | D-PLAT-35 | `view` 訊息加上 `rulesVersion`；前端依開局時的規則版本取 GameModule 算 legal（找不到那個版本就不提供操作，逾時由代打處理），重播也優先用對應版本 | 遊戲可以單獨更新後，進行中的對局可能跑在舊版本上（P-MATCH-06）；用新版本算 legal 會給出伺服器不接受的選項 |
 | D-PLAT-28 | 前端靜態檔：`/assets/*`（檔名帶 hash）長快取 immutable，找不到時回 404；其他路徑回 `index.html`，`no-cache` 且每次讀檔 | 部署後舊分頁要舊資產時若拿到 HTML，會出現難懂的 MIME 錯誤；index.html 不快取才能讓使用者拿到新版本 |
 
@@ -144,12 +146,13 @@
 | ID | 決定 | 依據／理由 |
 |---|---|---|
 | D-OPS-01 | Dockerfile 分成 `platform`（不含遊戲）與 `bundled`（platform＋`dist/games`，預設）兩個 target；compose 明確指定 `bundled` 並固定 `GAMES_DIR=/app/games`。`pnpm build:games` 把各遊戲的套件收集到 `dist/games/`，本機 `pnpm start`、e2e 與 Docker 共用 | 一般自架用一個 image 最簡單；要分開部署時用 platform image 加掛載目錄或衍生 image（README）。e2e 走的是正式的套件載入路徑 |
+| D-OPS-03 | 正式網域：平台 `https://ddddd.app`（`PUBLIC_ORIGIN`），遊戲放在路徑 `ddddd.app/fogport`；`fogport.ddddd.app` 只是別名，伺服器看到 `<gameId>.<PUBLIC_ORIGIN 主機>` 的 GET／HEAD 就 301 轉回主網域（首頁轉 `/<gameId>`，其他路徑原樣）。`TRUST_PROXY=true` 時採用 `X-Forwarded-Host` | 子網域當主站的話，session cookie（`__Host-` 不能設 Domain）、Origin 檢查、OAuth callback、CSP 的 `connect-src` 都要變成多網域，訪客身分在兩個網域之間也不共用。路徑式只有一個網域；子網域留著好記、好分享。轉址目標固定是 `PUBLIC_ORIGIN`，不會變成開放轉址 |
 | D-OPS-02 | 遊戲前端用 Vite（Rolldown）建置，伺服器入口用 esbuild。zod 不列為共用模組；protocol 的快捷短語拆成獨立檔、game-sdk 標記 `sideEffects: false`，讓平台前端完全不含 zod | esbuild 會把 zod 的命名空間整包帶進來（含所有語系，遊戲前端 616 KB），Rolldown 可以裁掉（344 KB）。共用 zod 反而要讓平台帶完整的 zod。調整後首次載入：平台 82 KB＋遊戲 70 KB（brotli），分開前是 144 KB |
 
 ## 待你複核的觀察（不是 bug，但影響平衡）
 
 | ID | 觀察 | 建議 |
 |---|---|---|
-| D-OBS-01 | 經典 4 人局游離者勝率 47%（身分表 1 青／1 琥／2 游，游離者佔一半座位）；經典 9 人局游離者只有 11% | 4 人改成 1／1／1＋1 張暗棄，或讓 4 人局只能用輕快；需要你對照原版人數表決定 |
+| D-OBS-01 | 經典 4 人局有 47% 的對局由游離者獲勝（身分表 1 青／1 琥／2 游，游離者佔一半座位，組織都只有一個人）；換算成每個座位反而接近（約 24–27%），問題在於變成各自為戰、沒有隊伍。人數大的經典局相反：7、9 人只有 1 名游離者，拿到游離者的座位勝率只有 13%、10.5%，組織成員約 43–47% | 4 人改用身分池 2／2／1（發 4 張、暗棄 1 張，跟輕快一樣），或經典最少 5 人；大桌的游離者先等 D-OBS-03 改善電腦後重跑模擬再決定 |
 | D-OBS-02 | 輕快 4–5 人局游離者勝率約 35–37%，高於其他人數（約 25%） | 輕快 4、5 人的身分池各有 2 張游離者；可考慮 5 人池改成 3／3／2 |
 | D-OBS-03 | 中級電腦對初級的勝率優勢明確（組織成員 45% 對 35%），但游離者在經典只有 20% | 游離者的任務推進策略還很粗糙，P4 調整中級與高級時優先處理 |

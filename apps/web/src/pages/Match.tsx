@@ -86,7 +86,7 @@ export function MatchView({ room, match, end, onDismissEnd }: { room: RoomState;
           <Button size="sm" onClick={() => setRules(true)}>
             {t('match.rules')}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => (seated ? setLeaving(true) : (realtime.send({ type: 'room.leave', roomId: room.id }), navigate('/')))}>
+          <Button size="sm" variant="ghost" onClick={() => (seated ? setLeaving(true) : (realtime.send({ type: 'room.leave', roomId: room.id }), navigate(`/${match.gameId}`)))}>
             {t('match.leave')}
           </Button>
         </div>
@@ -131,7 +131,7 @@ export function MatchView({ room, match, end, onDismissEnd }: { room: RoomState;
               variant="danger"
               onClick={() => {
                 realtime.send({ type: 'room.leave', roomId: room.id });
-                navigate('/');
+                navigate(`/${match.gameId}`);
               }}
             >
               {t('room.leave')}

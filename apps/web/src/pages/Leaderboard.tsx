@@ -1,4 +1,4 @@
-import type { LeaderboardRow } from '@platform/protocol';
+import type { LeaderboardRow, PublicConfig } from '@platform/protocol';
 import { Panel, Segmented, Select } from '@platform/ui-kit';
 import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
@@ -15,14 +15,23 @@ interface Board {
   rows: LeaderboardRow[];
 }
 
+type GameInfo = PublicConfig['games'][number];
+
 /** 排行榜（P-RATE-03、P-RATE-04）：以（遊戲、規則組系列、賽季）為單位 */
 export function Leaderboard() {
   const t = useT();
   const config = useStore((s) => s.config)!;
+  const game = config.games[0];
+  // 平台可以不裝任何遊戲（ADR-0005）
+  if (!game) return <p className="page muted">{t('home.gamesEmpty')}</p>;
+  return <GameLeaderboard game={game} />;
+}
+
+function GameLeaderboard({ game }: { game: GameInfo }) {
+  const t = useT();
   const [family, setFamily] = useState<string | null>(null);
   const [season, setSeason] = useState<string | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
-  const game = config.games[0]!;
 
   useEffect(() => {
     const q = new URLSearchParams({ gameId: game.id });

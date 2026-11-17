@@ -96,10 +96,13 @@ out('## 4. 身分分配');
 out();
 out('格式：青潮會 / 琥珀社 / 游離者。');
 out();
-out('| 人數 | 輕快：身分池（洗勻後每人一張，剩下暗棄） | 經典：固定分配 |');
+out('依原版人數表（D-RULE-22）：輕快對應《風聲再臨》、經典對應《風聲：黑名單》。');
+out();
+out('| 人數 | 輕快（池比人數多時洗勻後每人一張，剩下暗棄） | 經典：固定分配 |');
 out('|---|---|---|');
 for (let n = 3; n <= 9; n++) {
-  const b = BRISK_POOLS[n] ? `${factions(BRISK_POOLS[n]!)}（池 ${BRISK_POOLS[n]!.length} 張）` : '—';
+  const pool = BRISK_POOLS[n];
+  const b = !pool ? '—' : pool.length > n ? `${factions(pool)}（池 ${pool.length} 張，暗棄 ${pool.length - n} 張）` : `${factions(pool)}（固定）`;
   const c = CLASSIC_TABLES[n] ? factions(CLASSIC_TABLES[n]!) : '—';
   out(`| ${n} | ${b} | ${c} |`);
 }

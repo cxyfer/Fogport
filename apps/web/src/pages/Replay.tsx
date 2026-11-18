@@ -2,7 +2,7 @@ import { OMNISCIENT, seatViewer, SPECTATOR, type Viewer } from '@platform/game-s
 import type { ReplayResponse } from '@platform/protocol';
 import { Button, Panel, Segmented, Select, Spinner, type TableSeat } from '@platform/ui-kit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { GAME_CLIENTS, GAME_RULES, rulesFor } from '../games';
+import { GAME_CLIENTS, GAME_RULES, preloadGame, rulesFor } from '../games';
 import { useLocale, useT } from '../i18n';
 import { api } from '../lib/http';
 import { Link } from '../lib/router';
@@ -37,6 +37,10 @@ export function Replay({ matchId }: { matchId: string }) {
       .then(setData)
       .catch(() => setData('missing'));
   }, [matchId]);
+
+  useEffect(() => {
+    if (data && data !== 'missing') void preloadGame(data.gameId);
+  }, [data]);
 
   // 優先用開局時的規則版本；沒有就退回最新版，下面的 versionOk 會擋下來並提示
   const rules = data && data !== 'missing' ? (rulesFor(data.gameId, data.rulesVersion) ?? GAME_RULES[data.gameId]) : undefined;

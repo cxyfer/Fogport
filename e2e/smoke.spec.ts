@@ -24,6 +24,47 @@ test('訪客自動建立帳號，從平台首頁進入遊戲大廳', async ({ pa
   expect(errors).toEqual([]);
 });
 
+async function submitDecision(page: Page, before: number): Promise<void> {
+  // 若先輪到自己的出牌階段（main），按「結束出牌」只會進到「傳出情報（transmit）」，不會產生日誌；接著傳出情報才會記錄
+  const endBtn = page.locator('.fp-prompt__actions .uk-btn', { hasText: '結束出牌' });
+  if (await endBtn.isVisible()) {
+    await endBtn.click();
+    await expect(endBtn).toBeHidden({ timeout: 10_000 });
+    if ((await page.locator('.fp-log__list li').count()) > before) return;
+    await expect(
+      page.locator('.fp-prompt__actions .uk-btn:not([disabled]), .fp-hand button.fa-card--highlight').first(),
+    ).toBeVisible({ timeout: 10_000 });
+  }
+
+  // 回應窗口／收牌等有簡單按鈕（略過／收下／拒收）時直接點最後一個
+  const buttons = page.locator('.fp-prompt__actions .uk-btn:not(.uk-btn--ghost):not([disabled])');
+  if (await buttons.count()) {
+    await buttons.last().click();
+    return;
+  }
+
+  // 傳出情報／棄牌／交牌／指定繼承等需要選牌或目標的決策：先點一張可操作的牌，再依提示完成方向／目標與確認
+  const highlight = page.locator('.fp-hand button.fa-card--highlight');
+  if (await highlight.count()) await highlight.first().click();
+
+  for (let step = 0; step < 5; step++) {
+    if ((await page.locator('.fp-log__list li').count()) > before) return;
+    const needMore = await page.locator('.fp-prompt__need').isVisible();
+    const primary = page.locator('.fp-prompt__actions .uk-btn--primary:not([disabled])');
+    if (await primary.count()) {
+      await primary.first().click();
+      if (!needMore) return;
+      continue;
+    }
+    const target = page.locator('.fp-seat.is-targetable .fp-seat__btn, .fp-me.is-targetable .fp-me__portrait');
+    if (await target.count()) {
+      await target.first().click();
+      continue;
+    }
+    break;
+  }
+}
+
 test('練習賽：開局、選角、輪到自己時可以送出指令', async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto('/fogport');
@@ -42,11 +83,8 @@ test('練習賽：開局、選角、輪到自己時可以送出指令', async ({
   const actionable = page.locator('.fp-prompt__actions .uk-btn:not([disabled]), .fp-hand button.fa-card--highlight');
   await expect(actionable.first()).toBeVisible({ timeout: 60_000 });
   const before = await page.locator('.fp-log__list li').count();
-  // 優先按「略過／結束」類的最後一個按鈕，沒有就打一張牌
-  const buttons = page.locator('.fp-prompt__actions .uk-btn:not(.uk-btn--ghost):not([disabled])');
-  if (await buttons.count()) await buttons.last().click();
-  else await page.locator('.fp-hand button.fa-card--highlight').first().click();
-  // 指令被接受後日誌會增加（或進入下一個決策）
+  await submitDecision(page, before);
+  // 指令被接受後日誌會增加
   await expect.poll(async () => page.locator('.fp-log__list li').count(), { timeout: 20_000 }).toBeGreaterThan(before);
   expect(errors).toEqual([]);
 });

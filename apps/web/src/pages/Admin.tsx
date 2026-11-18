@@ -1,8 +1,9 @@
-import { Badge, Button, Dialog, Panel } from '@platform/ui-kit';
+import { Badge, Button, Dialog, Field, Panel, Select } from '@platform/ui-kit';
 import { useCallback, useEffect, useState } from 'react';
+import { GAME_CLIENTS, pickGame } from '../games';
 import { useLocale, useT } from '../i18n';
 import { ApiError, api } from '../lib/http';
-import { Link } from '../lib/router';
+import { Link, useLocation } from '../lib/router';
 import { toast, useStore } from '../state/store';
 
 interface ReportRow {
@@ -31,9 +32,11 @@ export function Admin() {
   const locale = useLocale();
   const me = useStore((s) => s.me)!;
   const config = useStore((s) => s.config)!;
+  const { search } = useLocation();
   const [reports, setReports] = useState<ReportRow[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [confirmSeason, setConfirmSeason] = useState(false);
+  const [selectedGameId, setSelectedGameId] = useState<string>(() => search.get('gameId') ?? search.get('game') ?? '');
   const fail = (e: unknown) => toast(t(e instanceof ApiError ? e.messageKey : 'platform.err.internal'), 'error');
 
   const load = useCallback(() => {
@@ -53,7 +56,11 @@ export function Admin() {
       load();
     }, fail);
 
-  const gameId = config.games[0]?.id ?? 'fogport';
+  const game = pickGame(config.games, selectedGameId);
+  const gameName = (id: string) => {
+    const client = GAME_CLIENTS[id];
+    return client ? t(client.nameKey) : id;
+  };
 
   return (
     <div className="page admin">
@@ -89,18 +96,37 @@ export function Admin() {
           )}
         </Panel>
         <Panel title={t('admin.seasons')}>
-          <p>
-            {config.season ? (
-              <>
-                {t('leaderboard.season')}：<b>{config.season.name}</b>
-              </>
-            ) : (
-              <span className="muted">{t('common.empty')}</span>
-            )}
-          </p>
-          <Button variant="danger" onClick={() => setConfirmSeason(true)}>
-            {t('admin.nextSeason')}
-          </Button>
+          {!game ? (
+            <p className="muted">{t('home.gamesEmpty')}</p>
+          ) : (
+            <>
+              <p>
+                {config.season ? (
+                  <>
+                    {t('leaderboard.season')}：<b>{config.season.name}</b>
+                  </>
+                ) : (
+                  <span className="muted">{t('common.empty')}</span>
+                )}
+              </p>
+              {config.games.length > 1 && (
+                <Field label={t('leaderboard.game')}>
+                  {(id) => (
+                    <Select id={id} value={game.id} onChange={(e) => setSelectedGameId(e.target.value)}>
+                      {config.games.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {gameName(g.id)}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+              )}
+              <Button variant="danger" onClick={() => setConfirmSeason(true)}>
+                {t('admin.nextSeason')}
+              </Button>
+            </>
+          )}
         </Panel>
       </div>
 
@@ -169,7 +195,8 @@ export function Admin() {
               variant="danger"
               onClick={() => {
                 setConfirmSeason(false);
-                api<{ season: string }>('POST', '/api/admin/seasons/next', { gameId }).then((r) => {
+                if (!game) return;
+                api<{ season: string }>('POST', '/api/admin/seasons/next', { gameId: game.id }).then((r) => {
                   toast(t('admin.seasonStarted', { id: r.season }), 'ok');
                   load();
                 }, fail);

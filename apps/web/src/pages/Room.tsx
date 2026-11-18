@@ -3,6 +3,7 @@ import { Badge, Button, Dialog, Drawer, Panel, Spinner } from '@platform/ui-kit'
 import { useEffect, useRef, useState } from 'react';
 import { ChatPanel } from '../components/ChatPanel';
 import { RoomSettingsForm } from '../components/RoomSettingsForm';
+import { preloadGame } from '../games';
 import { useT } from '../i18n';
 import { realtime } from '../lib/realtime';
 import { Link, navigate, useLocation } from '../lib/router';
@@ -28,6 +29,11 @@ export function RoomPage({ roomId }: { roomId: string }) {
     if (conn !== 'open') return;
     realtime.send({ type: 'room.join', roomId, as: watch ? 'spectator' : 'player' });
   }, [conn, roomId, watch]);
+
+  // 進入房間時非阻塞預載該遊戲的字型與圖像資源
+  useEffect(() => {
+    if (room?.settings.gameId) void preloadGame(room.settings.gameId);
+  }, [room?.settings.gameId]);
 
   // 練習／觀看電腦對局：建房後自動開始（PRD U5、G4）
   useEffect(() => {

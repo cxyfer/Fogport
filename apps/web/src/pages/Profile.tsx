@@ -1,7 +1,7 @@
 import type { MeResponse, ProfileResponse } from '@platform/protocol';
 import { Badge, Button, Field, Panel, TextInput } from '@platform/ui-kit';
 import { useEffect, useState } from 'react';
-import { GAME_CLIENTS } from '../games';
+import { formatGameStat } from '../games';
 import { useLocale, useT } from '../i18n';
 import { ApiError, api } from '../lib/http';
 import { Link, navigate, useLocation } from '../lib/router';
@@ -18,8 +18,10 @@ export function Profile({ userId }: { userId: string }) {
   const { search } = useLocation();
   const [p, setP] = useState<ProfileResponse | null | 'missing'>(null);
   const own = me?.id === userId;
-  const client = GAME_CLIENTS[config.games[0]?.id ?? ''];
-  const stat = (k: string, v: string) => client?.formatStat?.(k, v, locale) ?? v;
+  const preferredGameId = search.get('gameId') ?? search.get('game');
+  const gameOfRuleset = (id: string) => config.games.find((g) => g.rulesets.some((r) => r.id === id || r.family === id))?.id;
+  const stat = (k: string, v: string, gameId?: string) => formatGameStat(config.games, k, v, locale, [gameId, preferredGameId]);
+  const factionTone = (f: string) => (f === 'tide' ? 'tide' : f === 'amber' ? 'amber' : f === 'drifter' ? 'drifter' : 'neutral');
 
   useEffect(() => {
     setP(null);
@@ -69,7 +71,7 @@ export function Profile({ userId }: { userId: string }) {
           <ul className="mini-stats">
             {Object.entries(p.byFaction).map(([f, s]) => (
               <li key={f}>
-                <Badge tone={f === 'tide' ? 'tide' : f === 'amber' ? 'amber' : 'drifter'}>{stat('faction', f)}</Badge> {s.wins}/{s.games}（{pct(s.wins, s.games)}）
+                <Badge tone={factionTone(f)}>{stat('faction', f)}</Badge> {s.wins}/{s.games}（{pct(s.wins, s.games)}）
               </li>
             ))}
             {!Object.keys(p.byFaction).length && <li className="muted">{t('common.empty')}</li>}
@@ -116,7 +118,7 @@ export function Profile({ userId }: { userId: string }) {
                     <td>{r.endedAt ? new Date(r.endedAt).toLocaleString(locale) : '—'}</td>
                     <td>{rulesetName(r.rulesetId)}</td>
                     <td>{r.ranked ? <Badge tone="brass">{t('common.ranked')}</Badge> : <Badge>{t('common.casual')}</Badge>}</td>
-                    <td>{r.faction && <Badge tone={r.faction === 'tide' ? 'tide' : r.faction === 'amber' ? 'amber' : 'drifter'}>{stat('faction', r.faction)}</Badge>}</td>
+                    <td>{r.faction && <Badge tone={factionTone(r.faction)}>{stat('faction', r.faction, gameOfRuleset(r.rulesetId))}</Badge>}</td>
                     <td>
                       {r.status === 'aborted' ? (
                         <Badge>{t('profile.status.aborted')}</Badge>

@@ -46,10 +46,10 @@
 
 | 方法 | 路徑 | 說明 |
 |---|---|---|
-| GET | `/api/rooms?rulesetId=&ranked=` | 公開房間列表（`RoomSummary[]`） |
+| GET | `/api/rooms?gameId=&rulesetId=&ranked=` | 公開房間列表（`RoomSummary[]`） |
 | POST | `/api/rooms` | `{ settings: RoomSettings }` → `{ roomId, code }`；之後用 WebSocket `room.join` 進房 |
 | GET | `/api/rooms/by-code/:code` | 6 碼邀請碼 → `{ roomId }` |
-| GET | `/api/leaderboard?gameId=&family=&season=` | `{ families, family, seasons, season, rows: LeaderboardRow[] }`；只列已完成定級的玩家 |
+| GET | `/api/leaderboard?gameId=&family=&season=` | `{ gameId, families, family, seasons, season, rows: LeaderboardRow[] }`（`seasons` 每項為 `{ id, name, active }`）；只列已完成定級的玩家 |
 | GET | `/api/users/:id` | `ProfileResponse`：總戰績、各陣營／人物、各排行榜分數、最近對局 |
 | GET | `/api/matches/:id/replay` | `ReplayResponse`：seed（base64）＋指令日誌；**只有結束或中止的對局**才提供（P-REC-02） |
 | POST | `/api/reports` | `{ targetUserId, matchId?, messageId?, reason }` |
@@ -95,10 +95,11 @@
 | type | 說明 |
 |---|---|
 | `welcome` | 目前使用者、伺服器時間、進行中的對局（可直接回到對局） |
+| `pong` | 回應 `ping`：`{ t, serverTime }` |
 | `room.state` | 房間完整狀態（座位、準備、觀戰者、設定、`blockedKey`、上一局 id） |
 | `room.closed` | 房間對你關閉，`reason`：`left`（自己離開）、`kicked`、`host-left`（房主離開而且沒有其他真人可接手）、`empty`、`idle` |
-| `queue.state` | 配對狀態 |
-| `view` | 這個觀看者的完整視角：`view`（已遮蔽）、`pending`、`deadlines`、`banks`、`queued`、`presence`、`status`、`rulesVersion`。合法指令由用戶端自己用同一個規則版本的 `GameModule.legal(view, seat)` 算（D-PLAT-14、D-PLAT-35） |
+| `queue.state` | 配對狀態（`queued, gameId?, rulesetId?, ranked?, since?`） |
+| `view` | 這個觀看者的完整視角：`matchId`、`roomId`、`gameId`、`rulesVersion`、`rulesetId`、`version`、`viewer`（`{ kind: 'seat', seat }` 或 `{ kind: 'spectator' }`）、`view`（已遮蔽）、`pending`（`PendingPublic[]`）、`deadlines`、`banks`、`queued`、`autopass`、`presence`、`seats`（`MatchSeatPublic[]`）、`status`。合法指令由用戶端自己用同一個規則版本的 `GameModule.legal(view, seat)` 算（D-PLAT-14、D-PLAT-35） |
 | `events` | `fromVersion → toVersion` 之間、已依視角遮蔽的事件；永遠在對應的 `view` **之前**送出 |
 | `ack` | 指令已 commit，`version` 是新版本 |
 | `queued` | 回應窗口內的提交已收到，等窗口關閉才一起結算（D-PLAT-01） |

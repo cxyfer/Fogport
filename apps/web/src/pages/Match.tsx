@@ -1,9 +1,9 @@
 import type { RoomState } from '@platform/protocol';
 import { Button, Dialog, Drawer, Toggle, type TableSeat } from '@platform/ui-kit';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChatPanel } from '../components/ChatPanel';
 import { ResultsDialog } from '../components/ResultsDialog';
-import { GAME_CLIENTS, rulesFor } from '../games';
+import { GAME_CLIENTS, preloadGame, rulesFor } from '../games';
 import { useLocale, useT } from '../i18n';
 import { realtime } from '../lib/realtime';
 import { navigate } from '../lib/router';
@@ -21,6 +21,9 @@ export function MatchView({ room, match, end, onDismissEnd }: { room: RoomState;
   const [leaving, setLeaving] = useState(false);
   const [seenChat, setSeenChat] = useState(0);
   const client = GAME_CLIENTS[match.gameId];
+  useEffect(() => {
+    void preloadGame(match.gameId);
+  }, [match.gameId]);
   // 用開局時的規則版本（P-MATCH-06）；前端沒有那個版本就不提供操作，由代打處理逾時
   const rulesModule = rulesFor(match.gameId, match.rulesVersion);
   const seat = match.viewer.kind === 'seat' ? match.viewer.seat : null;

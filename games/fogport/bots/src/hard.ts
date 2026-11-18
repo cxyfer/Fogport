@@ -1,6 +1,7 @@
 import { counts, fogport, type FCmd, type FState, type FView } from '@fogport/rules';
 import { seatViewer, type BotInput, type BotPolicy, type Rng, type SeatId } from '@platform/game-sdk';
 import { easy } from './easy';
+import { drifterMissionScore } from './eval';
 import { normalDecide } from './normal';
 
 export interface HardOptions {
@@ -26,15 +27,33 @@ function evaluate(s: FState, me: SeatId): number {
     if (self.identity.faction === 'drifter') return 0;
   }
   const f = self.identity.faction;
-  let mine = 0;
   let theirs = 0;
   for (const p of s.players) {
     if (!p.alive) continue;
     const k = counts(p.area);
-    if (f !== 'drifter' && p.identity.faction === f) mine = Math.max(mine, k[f]);
     for (const g of ['tide', 'amber'] as const) if (g !== f && p.identity.faction === g) theirs = Math.max(theirs, k[g]);
   }
-  if (f === 'drifter') mine = counts(self.area).trueCards / 2;
+  if (f === 'drifter') {
+    const snaps = s.players.map((p) => ({
+      seat: p.seat,
+      alive: p.alive,
+      area: p.area,
+      character: p.character,
+      elimBy: p.elimBy,
+      missionMet: p.missionMet,
+      handCount: p.hand.length,
+    }));
+    const prog = drifterMissionScore(s.ruleset, s.n, me, snaps);
+    if (prog.met) return 1;
+    const mine = Math.max(0, prog.score / 5);
+    const z = 0.9 * (mine - theirs);
+    return 1 / (1 + Math.exp(-z));
+  }
+  let mine = 0;
+  for (const p of s.players) {
+    if (!p.alive) continue;
+    if (p.identity.faction === f) mine = Math.max(mine, counts(p.area)[f]);
+  }
   const danger = self.alive ? counts(self.area).forgery : 3;
   const z = 0.9 * (mine - theirs) - 0.6 * Math.max(0, danger - 1);
   return 1 / (1 + Math.exp(-z));

@@ -29,13 +29,13 @@ interface RulesetDef {
   family: string;                            // 排行榜的分榜依據，例如 'fogport/brisk'
   nameKey: string;                           // i18n key
   seats: { min: number; max: number };
-  options: ZodSchema;                        // 房主可以調整的選項
+  options: ZodType;                          // 房主可以調整的選項
   rankedEligible: boolean;
 }
 
 interface Pending {
   seat: SeatId;
-  kind: string;                              // 例如 'main' | 'respond' | 'accept-message'
+  kind: string;                              // 例如 'main' | 'respond' | 'receive'
   window?: 'response';                       // 平台依此套用 P-MATCH-12～16
   windowId?: string;                         // 同一個回應窗口共用（D-SDK-02）
   timeoutClass: 'turn' | 'decision' | 'response';  // 平台依計時檔位換算成秒數
@@ -65,7 +65,7 @@ interface GameModule<S, C, V, E> {
   id: string;
   rulesVersion: string;
   rulesets: RulesetDef[];
-  commandSchema: ZodSchema<C>;
+  commandSchema: ZodType<C>;
 
   setup(rulesetId: string, options: unknown, seatCount: number, seed: Uint8Array): S;
   pending(s: S): Pending[];
@@ -81,18 +81,21 @@ interface GameModule<S, C, V, E> {
 }
 ```
 
-`legal` 刻意只吃 view：合法動作只能根據行動者看得到的資訊決定，這樣從結構上就不可能因為合法性判斷洩漏隱藏資訊，電腦和前端也能直接用同一個函式。
+- `legal` 刻意只吃 view：合法動作只能根據行動者看得到的資訊決定，這樣從結構上就不可能因為合法性判斷洩漏隱藏資訊，電腦和前端也能直接用同一個函式。
+- `pending(s)` 在回應窗口期間讓所有相關待回應項目共用同一個 `windowId`（`D-SDK-02`），平台藉此區分同一窗口與新窗口並套用最短持續時間。
+- `hiddenFacts(s)` 回傳 `HiddenFact[]`（`{ id, token, visibleTo }`，`D-SDK-01`），供測試工具比對 `view` 與 `redact` 輸出。
+- 平台透過 WebSocket `view` 訊息附帶對局開局時的 `rulesVersion`（`D-PLAT-35`），前端依此從 `GameClientEntry.rules` 選取對應版本的 `GameModule` 計算 `legal(view, seat)` 與重播。
 
 ## 4. 不變式（測試工具自動檢查）
 
 | ID | 不變式 |
 |---|---|
-| SDK-INV-01 | 純函式：`apply`、`view`、`redact`、`pending`、`legal` 不讀時間、亂數、I/O，也不修改輸入 |
+| SDK-INV-01 | 純函式：`apply`、`view`、`redact`、`pending`、`legal` 不讀時間、亂數、I/O，也不修改輸入（`D-SDK-05`） |
 | SDK-INV-02 | 確定性：相同的（規則組、選項、座位數、seed、指令序列）一定得到相同的 state hash |
-| SDK-INV-03 | 可序列化：state 經過 JSON 往返後內容不變 |
+| SDK-INV-03 | 可序列化：state 只能由 plain object、陣列、字串、有限數字、布林、null 組成，經過 JSON 往返後內容不變（`D-SDK-06`） |
 | SDK-INV-04 | `legal(view(s, seat), seat)` 裡的每個指令，`apply` 都必定成功；隨機產生的非法指令，`apply` 都必定失敗 |
 | SDK-INV-05 | `onTimeout` 產生的指令一定在 `legal` 裡 |
-| SDK-INV-06 | 隱藏資訊：`view` 和 `redact` 的輸出，不含 `hiddenFacts` 中不允許該 viewer 看到的內容 |
+| SDK-INV-06 | 隱藏資訊：`view` 和 `redact` 的輸出，不含 `hiddenFacts` 中不允許該 viewer 看到的內容（同一批事件中已出現在觀戰者事件裡的 token 視為當下公開，`D-SDK-03`） |
 | SDK-INV-07 | 不卡死：用隨機合法指令進行的全電腦對局，一定在步數上限內結束；只要還沒終局，`pending` 就不會是空的 |
 | SDK-INV-08 | 終局：`outcome` 不是 null 時，`pending` 一定是空的 |
 
@@ -109,32 +112,60 @@ interface BotPolicy<V, C> {
 - 中級：從公開行為推估每位玩家的陣營機率
 - 高級：在資訊集上做蒙地卡羅樹搜尋（ISMCTS），需要模組提供 `sampleWorld`
 
-## 6. 前端模組
+## 6. 前端模組（`packages/ui-kit/src/game-client.ts`）
 
 ```ts
-interface GameClientModule<V, C, E> {
-  id: string;
-  nameKey: string;                              // 遊戲名稱的 i18n key（平台首頁、頂欄、遊戲大廳）
-  taglineKey?: string;                          // 一句話介紹的 i18n key
-  Table: React.ComponentType<TableProps<V, C, E>>;
-  RulesHelp: React.ComponentType;
-  messages: Record<'zh-TW' | 'en', Messages>;   // 遊戲專屬的 i18n 字串
-  preload(): Promise<void>;                     // 預先載入字型與圖像
+type Locale = 'zh-TW' | 'en';
+type Messages = Record<string, string>;
+
+interface TableSeat {
+  seat: SeatId;
+  name: string;
+  userId: string | null;
+  bot: 'easy' | 'normal' | 'hard' | null;
+  connected: boolean;
+  autopilot: boolean;
+  left: boolean;
 }
 
-interface TableProps<V, C, E> {
+type SendResult = { ok: true; queued?: boolean } | { ok: false; messageKey: string };
+
+interface GameClientModule<V = unknown, C = unknown, E = unknown> {
+  id: string;
+  nameKey: string;                              // 遊戲名稱的 i18n key（平台首頁、遊戲大廳）
+  taglineKey?: string;                          // 一句話介紹的 i18n key
+  Table: ComponentType<TableProps<V, C, E>>;
+  RulesHelp: ComponentType<{ locale: Locale; t: TableProps['t'] }>;
+  messages: Record<Locale, Messages>;           // 遊戲專屬的 i18n 字串
+  preload(): Promise<void>;                     // 預先載入字型與圖像
+  optionFields?: Array<{ key: string; labelKey: string; default: boolean }>;      // 房主規則組選項（D-UI-01）
+  formatStat?(key: string, value: string | number, locale: Locale): string;       // 結算頁／個人頁翻譯統計值（D-UI-01）
+  summary?(view: V, t: TableProps['t']): { title: string; detail: string };       // 頂欄摘要（D-UI-01）
+  AssetGallery?: ComponentType<{ locale: Locale }>;                               // /dev/assets 素材總覽（D-UI-11）
+}
+
+interface TableProps<V = unknown, C = unknown, E = unknown> {
   view: V;
   viewer: Viewer;
   legal: C[];
   pending: Pending[];                           // 只包含跟此觀看者有關的項目
-  deadlines: Record<SeatId, number>;
-  events: E[];                                  // 本次更新的事件，用來播動畫
-  send(cmd: C): Promise<{ ok: true } | { ok: false; messageKey: string }>;
+  deadlines: Record<SeatId, number>;            // 各座位的截止時間（伺服器 epoch ms，不含時間庫）
+  banks: Record<SeatId, number>;                // 各座位剩下的時間庫（ms）（D-UI-02）
+  events: E[];                                  // live：本次更新的新事件；replay：開局至目前步驟的完整歷史（D-UI-07）
+  eventSeq: number;                             // 事件流水號，每次有新事件就遞增
+  queued: C | null;                             // 自己在目前回應窗口已提交、尚未結算的指令
+  seats: TableSeat[];                           // 座位上的玩家與連線／代打狀態
+  locale: Locale;
+  t: (key: string, params?: Record<string, string | number>) => string;  // 平台＋遊戲字串翻譯
+  serverNow: () => number;                      // 換算成伺服器時間的現在時刻
+  send(cmd: C): Promise<SendResult>;
+  mode: 'live' | 'replay';                      // live：線上對局；replay：重播（不能操作）
 }
 ```
 
-- 畫面以 `view` 為準；`events` 只用來播動畫，動畫播完要和 `view` 一致
+- 畫面以 `view` 為準；`events` 只用來播動畫與寫日誌（`replay` 模式下會傳入開局至今的完整歷史以供跳步重建，`D-UI-07`），動畫播完要和 `view` 一致
 - 平台外殼負責頂欄、計時、聊天抽屜、設定、結算頁；`Table` 負責外框以內的所有內容
+- `optionFields`、`formatStat`、`summary`（`D-UI-01`）與 `AssetGallery`（`D-UI-11`）讓平台頁面不需 import 遊戲內部型別即可顯示房間選項、統計譯名、頂欄摘要與 `/dev/assets` 素材總覽
 
 ## 7. 測試工具（`packages/game-sdk/testing`）
 

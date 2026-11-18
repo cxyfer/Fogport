@@ -195,6 +195,7 @@ const zh: Messages = {
   'report.sent': '已收到檢舉，謝謝',
 
   'leaderboard.title': '排行榜',
+  'leaderboard.game': '遊戲',
   'leaderboard.season': '賽季',
   'leaderboard.family': '規則組',
   'leaderboard.rank': '名次',
@@ -555,6 +556,7 @@ const en: Messages = {
   'report.sent': 'Report received. Thank you',
 
   'leaderboard.title': 'Leaderboard',
+  'leaderboard.game': 'Game',
   'leaderboard.season': 'Season',
   'leaderboard.family': 'Ruleset',
   'leaderboard.rank': 'Rank',

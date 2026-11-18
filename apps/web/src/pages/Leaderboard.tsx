@@ -1,9 +1,10 @@
 import type { LeaderboardRow, PublicConfig } from '@platform/protocol';
 import { Panel, Segmented, Select } from '@platform/ui-kit';
 import { useEffect, useState } from 'react';
+import { GAME_CLIENTS, pickGame } from '../games';
 import { useT } from '../i18n';
 import { api } from '../lib/http';
-import { Link } from '../lib/router';
+import { Link, navigate, useLocation } from '../lib/router';
 import { useStore } from '../state/store';
 
 interface Board {
@@ -21,40 +22,68 @@ type GameInfo = PublicConfig['games'][number];
 export function Leaderboard() {
   const t = useT();
   const config = useStore((s) => s.config)!;
-  const game = config.games[0];
+  const { search } = useLocation();
+  const game = pickGame(config.games, search.get('gameId') ?? search.get('game'));
   // 平台可以不裝任何遊戲（ADR-0005）
   if (!game) return <p className="page muted">{t('home.gamesEmpty')}</p>;
-  return <GameLeaderboard game={game} />;
+  return (
+    <GameLeaderboard
+      key={game.id}
+      game={game}
+      games={config.games}
+      onSelectGame={(id) => navigate(`/leaderboard?gameId=${encodeURIComponent(id)}`, { replace: true })}
+    />
+  );
 }
 
-function GameLeaderboard({ game }: { game: GameInfo }) {
+function GameLeaderboard({ game, games, onSelectGame }: { game: GameInfo; games: GameInfo[]; onSelectGame: (id: string) => void }) {
   const t = useT();
   const [family, setFamily] = useState<string | null>(null);
   const [season, setSeason] = useState<string | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    setFailed(false);
     const q = new URLSearchParams({ gameId: game.id });
     if (family) q.set('family', family);
     if (season) q.set('season', season);
     api<Board>('GET', `/api/leaderboard?${q}`)
       .then(setBoard)
-      .catch(() => setBoard(null));
+      .catch(() => {
+        setBoard(null);
+        setFailed(true);
+      });
   }, [family, season, game.id]);
 
   const familyName = (f: string) => {
     const rs = game.rulesets.find((r) => r.family === f);
     return rs ? t(rs.nameKey) : f;
   };
+  const gameName = (id: string) => {
+    const client = GAME_CLIENTS[id];
+    return client ? t(client.nameKey) : id;
+  };
 
   return (
     <div className="page">
       <h1>{t('leaderboard.title')}</h1>
       <p className="muted">{t('leaderboard.hint')}</p>
-      {board && (
+      {(games.length > 1 || board) && (
         <div className="row filters">
-          <Segmented label={t('leaderboard.family')} value={board.family} onChange={setFamily} options={board.families.map((f) => ({ value: f, label: familyName(f) }))} />
-          {board.seasons.length > 0 && (
+          {games.length > 1 && (
+            <Select aria-label={t('leaderboard.game')} value={game.id} onChange={(e) => onSelectGame(e.target.value)} className="select-sm">
+              {games.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {gameName(g.id)}
+                </option>
+              ))}
+            </Select>
+          )}
+          {board && board.families.length > 0 && (
+            <Segmented label={t('leaderboard.family')} value={board.family} onChange={setFamily} options={board.families.map((f) => ({ value: f, label: familyName(f) }))} />
+          )}
+          {board && board.seasons.length > 0 && (
             <Select aria-label={t('leaderboard.season')} value={board.season ?? ''} onChange={(e) => setSeason(e.target.value)} className="select-sm">
               {board.seasons.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -66,7 +95,9 @@ function GameLeaderboard({ game }: { game: GameInfo }) {
         </div>
       )}
       <Panel>
-        {!board ? (
+        {failed ? (
+          <p className="muted">{t('leaderboard.empty')}</p>
+        ) : !board ? (
           <p className="muted">{t('common.loading')}</p>
         ) : board.rows.length === 0 ? (
           <p className="muted">{t('leaderboard.empty')}</p>

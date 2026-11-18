@@ -1,5 +1,5 @@
 import type { GameModule } from '@platform/game-sdk';
-import type { GameClientEntry, GameClientModule } from '@platform/ui-kit';
+import type { GameClientEntry, GameClientModule, Locale } from '@platform/ui-kit';
 import { registerMessages } from './i18n/tables';
 import { exposeShared } from './shared';
 
@@ -16,10 +16,58 @@ export const GAME_CLIENTS: Record<string, AnyClient> = {};
 /** 每款遊戲的最新規則版本 */
 export const GAME_RULES: Record<string, AnyRules> = {};
 const RULES_BY_VERSION = new Map<string, AnyRules>();
+const PRELOADED = new Map<string, Promise<void>>();
 
 /** 對局與重播固定在開局版本（P-MATCH-06）；前端沒有那個版本時回 undefined */
 export function rulesFor(gameId: string, rulesVersion: string): AnyRules | undefined {
   return RULES_BY_VERSION.get(`${gameId}@${rulesVersion}`);
+}
+
+/** 預先載入遊戲的字型與圖像（不阻塞渲染，同一款遊戲只觸發一次） */
+export function preloadGame(gameId: string): Promise<void> {
+  const existing = PRELOADED.get(gameId);
+  if (existing) return existing;
+  const client = GAME_CLIENTS[gameId];
+  if (!client?.preload) return Promise.resolve();
+  const task = Promise.resolve()
+    .then(() => client.preload?.())
+    .catch((e) => {
+      console.warn(`failed to preload game ${gameId}`, e);
+    });
+  PRELOADED.set(gameId, task);
+  return task;
+}
+
+/** 依指定 gameId 選擇遊戲，無效或未指定時安全退回第一款（0 款時回 undefined） */
+export function pickGame<T extends { id: string }>(games: readonly T[], preferredId?: string | null): T | undefined {
+  if (!games.length) return undefined;
+  if (preferredId) {
+    const found = games.find((g) => g.id === preferredId);
+    if (found) return found;
+  }
+  return games[0];
+}
+
+/** 依序嘗試指定遊戲與已安裝遊戲的 formatStat，無遊戲或無對應翻譯時原樣回傳 */
+export function formatGameStat(
+  games: ReadonlyArray<{ id: string }>,
+  key: string,
+  value: string,
+  locale: Locale,
+  preferredIds: ReadonlyArray<string | null | undefined> = [],
+): string {
+  const order: string[] = [];
+  for (const id of preferredIds) {
+    if (id && !order.includes(id)) order.push(id);
+  }
+  for (const g of games) {
+    if (!order.includes(g.id)) order.push(g.id);
+  }
+  for (const id of order) {
+    const formatted = GAME_CLIENTS[id]?.formatStat?.(key, value, locale);
+    if (formatted !== undefined && formatted !== value) return formatted;
+  }
+  return value;
 }
 
 /** 伺服器注入 index.html 的遊戲清單（D-PLAT-32） */
@@ -34,6 +82,7 @@ export function registerGame(entry: GameClientEntry): void {
   const { client, rules } = entry;
   if (!client?.id || !client.Table || !Array.isArray(rules) || !rules.length) throw new Error('invalid game client entry');
   GAME_CLIENTS[client.id] = client;
+  PRELOADED.delete(client.id);
   for (const r of rules) RULES_BY_VERSION.set(`${r.id}@${r.rulesVersion}`, r);
   GAME_RULES[client.id] = rules[rules.length - 1]!;
   registerMessages(client.messages);

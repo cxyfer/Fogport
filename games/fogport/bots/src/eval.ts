@@ -1,307 +1,122 @@
 import {
   DECKS,
+  activeSkill,
   cardDef,
   characterDef,
   passiveSkill,
+  type ActiveEffect,
   type Dir,
   type IntelClass,
   type MissionId,
   type Mode,
   type PassiveEffect,
-  type RulesetKey,
 } from '@fogport/content';
-import { PARAMS, counts, type AreaEntry, type FView } from '@fogport/rules';
+import { PARAMS, counts, type FView } from '@fogport/rules';
 import type { SeatId } from '@platform/game-sdk';
 import { myFaction, teammate, type Belief } from './belief';
+import { THREAT, drifterAcceptProb, drifterThreat, eliminationLoss } from './threat';
+import {
+  areaStats,
+  drifterMissionScore,
+  missionOf,
+  viewSnapshots,
+  withAddedIntel,
+  withRemovedCard,
+  type IntelMeta,
+} from './mission';
 
-export interface IntelMeta {
-  mode?: Mode;
-  sender?: SeatId;
-  origin?: SeatId;
-}
+export { areaStats, drifterMissionScore, missionOf, type AreaStats, type IntelMeta, type PlayerSnapshot } from './mission';
 
-export interface AreaStats {
-  tide: number;
-  amber: number;
-  forgery: number;
-  compound: number;
-  trueCards: number;
-  total: number;
-  open: number;
-  courier: number;
-  senders: Set<SeatId>;
-  selfSent: number;
-}
-
-export interface PlayerSnapshot {
-  seat: SeatId;
-  alive: boolean;
-  area: AreaEntry[];
-  character: string | null;
-  elimBy: number;
-  missionMet: boolean;
-  handCount: number;
-}
-
-export function missionOf(v: FView, seat: SeatId): MissionId | null {
-  const ch = v.players[seat]?.character;
-  return ch ? characterDef(ch).mission : null;
-}
-
-export function areaStats(area: AreaEntry[], me: SeatId): AreaStats {
-  const k = counts(area);
-  let open = 0;
-  let courier = 0;
-  let selfSent = 0;
-  const senders = new Set<SeatId>();
-  for (const e of area) {
-    if (e.mode === 'open') open++;
-    else if (e.mode === 'courier') courier++;
-    if (e.sender === me) selfSent++;
-    senders.add(e.sender);
-  }
-  return { ...k, open, courier, senders, selfSent };
-}
-
-function withAddedIntel(
-  st: AreaStats,
-  classes: IntelClass[],
-  mode: Mode,
-  sender: SeatId | undefined,
-  me: SeatId,
-): AreaStats {
-  const senders = sender !== undefined && !st.senders.has(sender) ? new Set([...st.senders, sender]) : st.senders;
-  return {
-    tide: st.tide + (classes.includes('tide') ? 1 : 0),
-    amber: st.amber + (classes.includes('amber') ? 1 : 0),
-    forgery: st.forgery + (classes.includes('forgery') ? 1 : 0),
-    compound: st.compound + (classes.length > 1 ? 1 : 0),
-    trueCards: st.trueCards + (classes.includes('tide') || classes.includes('amber') ? 1 : 0),
-    total: st.total + 1,
-    open: st.open + (mode === 'open' ? 1 : 0),
-    courier: st.courier + (mode === 'courier' ? 1 : 0),
-    senders,
-    selfSent: st.selfSent + (sender === me ? 1 : 0),
-  };
-}
-
-function withRemovedCard(area: AreaEntry[], token: string, me: SeatId): AreaStats {
-  const idx = area.findIndex((e) => e.card === token);
-  if (idx < 0) return areaStats(area, me);
-  const next = area.filter((_, i) => i !== idx);
-  return areaStats(next, me);
-}
-
-/** 檢視快照中各位玩家的游離者任務進度分數（用於局面與局部變化評估） */
-export function drifterMissionScore(
-  ruleset: RulesetKey,
-  n: number,
-  meSeat: SeatId,
-  players: PlayerSnapshot[],
-  meAreaOverride?: AreaStats,
-): { met: boolean; score: number } {
-  const me = players[meSeat]!;
-  if (!me.alive) return { met: false, score: -30 };
-  const params = PARAMS[ruleset];
-  const st = meAreaOverride ?? areaStats(me.area, meSeat);
-  const mission = me.character ? characterDef(me.character).mission : null;
-
-  const trueWin = params.drifterTrueWin !== null && st.trueCards >= params.drifterTrueWin;
-  let mMet = false;
-  switch (mission) {
-    case 'mixed':
-      mMet = st.tide >= 1 && st.amber >= 1 && st.forgery >= 2;
-      break;
-    case 'open3':
-      mMet = st.open >= 3;
-      break;
-    case 'courier3':
-      mMet = st.courier >= 3;
-      break;
-    case 'senders4':
-      mMet = st.senders.size >= 4;
-      break;
-    case 'clean5':
-      mMet = st.total >= 5 && st.forgery === 0;
-      break;
-    case 'hand7':
-      mMet = me.missionMet;
-      break;
-    case 'elimBy':
-      mMet = me.elimBy >= 1;
-      break;
-    case 'compound2':
-      mMet = st.compound >= 2;
-      break;
-    case 'balance':
-      mMet = st.tide === st.amber && st.amber === st.forgery && st.tide >= 2;
-      break;
-    case 'outlast':
-      mMet = players.filter((p) => p.alive).length <= Math.floor(n / 2);
-      break;
-    case 'forgeryPair':
-      mMet = players.filter((o) => o.seat !== meSeat && counts(o.area).forgery >= 2).length >= 2;
-      break;
-    case 'selfSend':
-      mMet = st.selfSent >= 2;
-      break;
-    case 'pairs':
-      mMet = st.tide >= 2 && st.amber >= 2;
-      break;
-  }
-
-  // 經典：先判 3 偽報出局再判勝利；輕快：勝利優先
-  if (!params.winFirst && st.forgery >= 3) return { met: false, score: -30 };
-  if (mMet || trueWin) return { met: true, score: 25 };
-  if (st.forgery >= 3) return { met: false, score: -30 };
-
-  let mScore = 0;
-  let forgeryPenalty = 0;
-  const standardPenalty = () => (st.forgery === 1 ? 1.2 : st.forgery === 2 ? 4.8 : 0);
-
-  switch (mission) {
-    case 'mixed':
-      mScore = 4 * Math.min(1, st.tide) + 4 * Math.min(1, st.amber) + 4 * Math.min(2, st.forgery);
-      break;
-    case 'open3':
-      mScore = 5 * Math.min(3, st.open);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'courier3':
-      mScore = 5 * Math.min(3, st.courier);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'senders4':
-      mScore = 4 * Math.min(4, st.senders.size);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'clean5':
-      mScore = st.forgery === 0 ? 3.2 * Math.min(5, st.total) : 2.5 * Math.min(5, st.total - st.forgery) - 6 * st.forgery;
-      break;
-    case 'hand7':
-      // 輕快受手牌上限 6 限制，幾乎無法靠自己達成 hand7，改由 trueCards 為主
-      mScore = (ruleset === 'brisk' ? 0.5 : 2.2) * Math.min(7, me.handCount);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'elimBy': {
-      let pressure = 0;
-      for (const o of players) {
-        if (o.seat === meSeat || !o.alive) continue;
-        const f = counts(o.area).forgery;
-        pressure += f >= 2 ? 1.8 : f === 1 ? 0.7 : 0;
-      }
-      mScore = pressure;
-      forgeryPenalty = standardPenalty();
-      break;
-    }
-    case 'compound2': {
-      mScore = 7 * Math.min(2, st.compound);
-      if (ruleset === 'classic' && st.compound < 2) {
-        // 經典所有複合牌都含偽報：非複合偽報會佔用唯二的安全偽報格
-        const nonCompForg = Math.max(0, st.forgery - st.compound);
-        mScore -= nonCompForg >= 2 && st.compound === 0 ? 12 : nonCompForg * 3.5;
-      } else {
-        forgeryPenalty = standardPenalty();
-      }
-      break;
-    }
-    case 'balance': {
-      mScore = 3.5 * (Math.min(2, st.tide) + Math.min(2, st.amber) + Math.min(2, st.forgery));
-      const over = Math.max(0, st.tide - 2) + Math.max(0, st.amber - 2) + Math.max(0, st.forgery - 2);
-      mScore -= over * (ruleset === 'classic' ? 12 : 7);
-      break;
-    }
-    case 'outlast': {
-      const needed = Math.max(1, n - Math.floor(n / 2));
-      const dead = players.filter((p) => !p.alive).length;
-      let pressure = 0;
-      for (const o of players) {
-        if (o.seat === meSeat || !o.alive) continue;
-        const f = counts(o.area).forgery;
-        pressure += f >= 2 ? 1.5 : f === 1 ? 0.5 : 0;
-      }
-      mScore = 12 * Math.min(1, dead / needed) + pressure;
-      forgeryPenalty = standardPenalty();
-      break;
-    }
-    case 'forgeryPair': {
-      let fp = 0;
-      for (const o of players) {
-        if (o.seat === meSeat) continue;
-        const f = counts(o.area).forgery;
-        fp += f >= 2 ? 7 : f === 1 ? 3 : 0;
-      }
-      mScore = fp;
-      forgeryPenalty = standardPenalty();
-      break;
-    }
-    case 'selfSend':
-      mScore = 7 * Math.min(2, st.selfSent);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'pairs':
-      mScore = 4 * Math.min(2, st.tide) + 4 * Math.min(2, st.amber);
-      forgeryPenalty = standardPenalty();
-      break;
-  }
-
-  const trueWinScore =
-    params.drifterTrueWin !== null
-      ? 1.6 * Math.min(6, st.trueCards) + (st.trueCards >= 4 ? 1.5 * (st.trueCards - 3) : 0)
-      : 0;
-  const base = params.drifterTrueWin !== null ? Math.max(mScore, trueWinScore) + 0.25 * trueWinScore : mScore;
-  return { met: false, score: base - forgeryPenalty };
-}
-
-function viewSnapshots(v: FView): PlayerSnapshot[] {
-  return v.players.map((p) => ({
-    seat: p.seat,
-    alive: p.alive,
-    area: p.area,
-    character: p.character,
-    elimBy: p.elimBy,
-    missionMet: p.missionMet,
-    handCount: p.handCount,
-  }));
-}
-
-/** 評估游離者選角時的優先度（依規則組與人數） */
+/**
+ * 評估游離者選角時的優先度（依規則組與人數）。
+ * 分數＝依全中級模擬（兩套規則組各 2,400 局，已含組織反制 D-BOT-07 與單兵出局修正）量到的各任務勝率，
+ * 以「20 × 勝率」換算，樣本少時以 20 局的權重向前一版分數收縮（D-BOT-09）；
+ * 勝率明顯隨人數改變的任務（selfSend、hand7、elimBy、outlast、courier3 等）依人數分段。
+ * 這是模擬擬合的結果，與組織策略互相牽動：組織策略再改動後應重新擬合。
+ */
 export function drifterPickScore(v: FView, characterId: string): number {
   const m = characterDef(characterId).mission;
+  const n = v.n;
   if (v.ruleset === 'brisk') {
     const scores: Record<MissionId, number> = {
-      open3: 9,
-      pairs: 8.8,
-      selfSend: 8.2,
-      clean5: 8,
-      mixed: 7.8,
-      courier3: 7.6,
-      forgeryPair: 7.5,
-      elimBy: 6.2,
-      compound2: 5.5,
-      outlast: v.n <= 4 ? 7.2 : 5,
-      balance: 4.8,
-      senders4: v.n < 4 ? -100 : v.n === 4 ? 3.5 : 6.8,
-      hand7: 2,
+      mixed: 8.7,
+      courier3: 5.9,
+      forgeryPair: 4.9,
+      selfSend: n === 3 ? 9.9 : n <= 5 ? 5.8 : 3.6,
+      outlast: n <= 4 ? 4.6 : 2.6,
+      pairs: 4.7,
+      open3: n >= 6 ? 3.6 : 5,
+      senders4: n < 4 ? -100 : n === 4 ? 3.2 : n === 5 ? 7.5 : 3.5,
+      elimBy: 4.5,
+      clean5: 2.5,
+      compound2: 2.6,
+      balance: 1.7,
+      // 輕快手牌上限 6，hand7 只能靠真情報張數取勝
+      hand7: 1.5,
     };
     return scores[m];
   }
   const scores: Record<MissionId, number> = {
-    hand7: 10,
-    compound2: 9.5,
-    pairs: 8.5,
-    open3: 8.2,
-    selfSend: 8,
-    mixed: 7.4,
-    courier3: characterId === 'h08' ? 5.2 : 7.2,
-    clean5: 6.8,
-    outlast: v.n <= 5 ? 7.5 : 4.5,
-    forgeryPair: 6,
-    elimBy: 5.8,
-    balance: 4.5,
-    senders4: v.n === 4 ? 2.5 : v.n <= 6 ? 5.5 : 7.5,
+    mixed: 7.6,
+    forgeryPair: 7.8,
+    courier3: (n >= 7 ? 9.4 : 5.1) + (characterId === 'h08' ? 1.4 : 0),
+    compound2: n >= 8 ? 5.4 : 6.8,
+    selfSend: n <= 4 ? 7 : n <= 7 ? 3.7 : 3.5,
+    hand7: n <= 4 ? 8.6 : n <= 7 ? 2.2 : 1.3,
+    elimBy: n <= 4 ? 9.3 : n <= 7 ? 4.7 : 2.2,
+    outlast: n <= 4 ? 5.3 : 0.9,
+    senders4: n === 4 ? 1 : 2.2,
+    open3: n <= 5 ? 2.8 : 2,
+    pairs: 0.9,
+    clean5: 1.3,
+    balance: 1.1,
   };
   return scores[m];
+}
+
+/** 組織成員的主動技能價值：以全中級模擬（各 2,400 局）量到的各人物座位勝率（相對公平基準）歸納，抽牌類與手牌經濟類最穩定（D-BOT-09） */
+const ORG_ACTIVE: Partial<Record<ActiveEffect, number>> = {
+  giveDraw: 2,
+  draw: 1.6,
+  recall: 1.5,
+  idPeek: 1.4,
+  burnPay: 1.2,
+  steal: 1.2,
+  cleanse: 1,
+  rush: 0.8,
+  adjIntercept: 0.6,
+  skipSelf: 0.5,
+  reverse: 0.4,
+  returnRecv: 0.4,
+  discardVoid: 0.3,
+};
+
+const ORG_PASSIVE: Partial<Record<PassiveEffect, number>> = {
+  lowHand: 0.6,
+  mourn: 0.6,
+  rejectDraw: 0.5,
+  compoundDraw: 0.4,
+  voidedDraw: 0.3,
+  legacy: 0.3,
+  openDraw: 0.2,
+  freeDir: 0.2,
+};
+
+/** 組織成員選角：只看自己的候選人物（技能內容是公開規則，沒有任何隱藏資訊） */
+export function orgPickScore(characterId: string): number {
+  const ch = characterDef(characterId);
+  const act = activeSkill(ch);
+  const pas = passiveSkill(ch);
+  return (act ? (ORG_ACTIVE[act.effect] ?? 0) : 0) + (pas ? (ORG_PASSIVE[pas.effect] ?? 0) : 0);
+}
+
+/** 輕快：組織成員的人物蓋或開。被動技能要翻開才生效；蓋著只能用 covert 主動技能 */
+export function orgWantsFaceUp(characterId: string): boolean {
+  const ch = characterDef(characterId);
+  const act = activeSkill(ch);
+  const pas = passiveSkill(ch);
+  if (act?.brisk === 'overt') return true;
+  return (pas ? (ORG_PASSIVE[pas.effect] ?? 0) : 0) >= 0.4;
 }
 
 function drifterGainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[], q: SeatId, meta?: IntelMeta): number {
@@ -388,10 +203,17 @@ export function gainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[],
   }
   if (classes.includes('forgery')) {
     const after = k.forgery + 1;
-    const w = after >= 3 ? 7 : after === 2 ? 1.5 : 0.6;
-    const t = teammate(b, v, me, q);
-    g += (1 - 2 * t) * w;
+    if (q === me && after >= 3) {
+      // 自己出局：損失與游離者達成任務同一尺度，單兵出局＝我方必敗（D-BOT-07）
+      g -= eliminationLoss(v, b, me);
+    } else {
+      const w = after >= 3 ? 7 : after === 2 ? 1.5 : 0.6;
+      const t = teammate(b, v, me, q);
+      g += (1 - 2 * t) * w;
+    }
   }
+  // 可能的游離者因此推進機密任務的損失（D-BOT-07）
+  g -= drifterThreat(v, b, me, classes, q, meta);
   return g;
 }
 
@@ -402,11 +224,14 @@ export function removalGainOf(v: FView, b: Belief[], me: SeatId, token: string, 
   const mine = myFaction(v, me);
   const cls = cardDef(token).intel.classes;
   if (mine !== 'drifter') {
+    const entry = p.area.find((e) => e.card === token);
     const without = {
       ...v,
       players: v.players.map((pp) => (pp.seat === q ? { ...pp, area: p.area.filter((e) => e.card !== token) } : pp)),
     };
-    return -gainOf(without, b, me, cls, q);
+    // 帶上這張牌進來時的傳遞方式與傳出者：游離者任務（open3、courier3、selfSend、senders4）看的是這些
+    const meta = entry ? { mode: entry.mode, sender: entry.sender, origin: entry.origin } : undefined;
+    return -gainOf(without, b, me, cls, q, meta);
   }
 
   if (q === me) {
@@ -498,7 +323,7 @@ export function nextAlive(v: FView, from: SeatId, dir: Dir): SeatId {
   return from;
 }
 
-/** 估計座位 q 收到此情報時會主動收下的機率 */
+/** 估計座位 q 收到此情報時會主動收下的機率：非游離者依經驗規則，游離者依其任務進度，依 q 是游離者的機率混合 */
 export function acceptProb(
   v: FView,
   b: Belief[],
@@ -509,6 +334,13 @@ export function acceptProb(
 ): number {
   const senderP = v.players[sender]!;
   if (mode === 'courier' && hasPassive(senderP, 'courierLock')) return 1;
+  const base = baseAcceptProb(v, b, q, mode, knownClasses);
+  const pd = b[q]!.drifter;
+  if (pd < THREAT.minP) return base;
+  return (1 - pd) * base + pd * drifterAcceptProb(v, q, mode, knownClasses, sender);
+}
+
+function baseAcceptProb(v: FView, b: Belief[], q: SeatId, mode: Mode, knownClasses: IntelClass[] | null): number {
   const kq = counts(v.players[q]!.area);
   const bq = b[q]!;
   if (mode === 'open' && knownClasses) {

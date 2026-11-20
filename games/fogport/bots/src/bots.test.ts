@@ -94,7 +94,8 @@ describe('電腦玩家', () => {
     }
     const nr = normalWins / normalSeats;
     const er = easyWins / easySeats;
-    expect(nr).toBeGreaterThan(er);
+    // 全中級平衡調校後（D-BOT-07）：中級組織成員實測約 52% 對初級約 22%，門檻取一半以下的差距
+    expect(nr).toBeGreaterThan(er + 0.1);
   });
 
   it('中級不會對已在堆疊上的同一目標重複打出急件、封鎖類的牌', { timeout: 120_000 }, () => {
@@ -396,7 +397,10 @@ describe('電腦玩家', () => {
     expect(cmd).toEqual({ t: 'reject' });
   });
 
-  it('中級的游離者勝率高於初級（經典同一批對局交換座位）', { timeout: 300_000 }, () => {
+  it.each([
+    ['fogport/classic@1', 2500],
+    ['fogport/brisk@1', 2600],
+  ])('中級的游離者勝率明顯高於初級（%s，同一批對局交換座位）', { timeout: 300_000 }, (rulesetId, seedBase) => {
     let normalWins = 0;
     let easyWins = 0;
     let normalSeats = 0;
@@ -405,7 +409,7 @@ describe('電腦玩家', () => {
       const seatCount = 5;
       for (const flip of [0, 1]) {
         const levels: BotLevel[] = Array.from({ length: seatCount }, (_, k) => ((k + flip) % 2 ? 'normal' : 'easy'));
-        const r = runMatch({ rulesetId: 'fogport/classic@1', seatCount, levels, seed: 2500 + i });
+        const r = runMatch({ rulesetId, seatCount, levels, seed: seedBase + i });
         for (const seat of r.seats) {
           if (seat.faction !== 'drifter') continue;
           if (seat.level === 'normal') {
@@ -418,6 +422,7 @@ describe('電腦玩家', () => {
         }
       }
     }
-    expect(normalWins / normalSeats).toBeGreaterThan(easyWins / easySeats);
+    // 組織成員學會反制後，中級游離者仍約 50%，初級約 0–1%
+    expect(normalWins / normalSeats).toBeGreaterThan(easyWins / easySeats + 0.2);
   });
 });

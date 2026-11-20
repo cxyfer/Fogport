@@ -11,6 +11,7 @@ import {
 import { counts, type FCmd, type FView, type StackItem } from '@fogport/rules';
 import type { BotInput, BotPolicy, SeatId } from '@platform/game-sdk';
 import { beliefs, classesOf, myFaction, teammate, type Belief } from './belief';
+import { expectedMates, handDrainGain } from './threat';
 import {
   acceptProb,
   drifterPickScore,
@@ -20,6 +21,8 @@ import {
   keepScore,
   missionOf,
   nextAlive,
+  orgPickScore,
+  orgWantsFaceUp,
   removalGainOf,
 } from './eval';
 
@@ -121,6 +124,8 @@ function mainValue(x: Ctx, c: FCmd): number {
     case 'frisk':
     case 'steal': {
       v = 0.8 + 0.6 * enemy;
+      // 組織成員：對可能是 hand7 的游離者，拿走牠的手牌是直接的反制
+      if (!drifter && t !== null) v += handDrainGain(x.v, x.b, x.me, t);
       if (x.v.ruleset === 'classic' && t !== null && x.v.players[t]!.handCount === 1) {
         v += mission === 'outlast' ? 3.5 : 2;
       }
@@ -314,10 +319,11 @@ function windowValue(x: Ctx, c: FCmd): number {
     }
     case 'blockade':
     case 'blockOther': {
-      if (xm?.card && t !== null) {
+      // 看不到內容時用牌庫未見牌的期望值：游離者差最後一張時，任何真情報都可能讓牠達成
+      if (xm && t !== null && (xm.card || mine !== 'drifter')) {
         const g = xmitGainFor(x, t);
         val = g <= -4 ? -g - 1 : 0;
-        if (mission === 'selfSend' && xm.sender === x.me && t !== x.me && !classesOf(xm.card).includes('forgery')) {
+        if (mission === 'selfSend' && xm.card && xm.sender === x.me && t !== x.me && !classesOf(xm.card).includes('forgery')) {
           val += 1.5;
         }
       }
@@ -418,6 +424,23 @@ function best(cands: FCmd[], score: (c: FCmd) => number, rngNoise: () => number)
   return { cmd: top, value: topV };
 }
 
+/**
+ * 組織成員的收下決策：收下的價值對照「拒收後這張牌的去向」（交給後面的候選者，最後退回傳出者）。
+ * 只看收下本身，會在游離者傳出牌時一律拒收，讓牌退回牠手上（selfSend、courier3 等）而不自知。
+ */
+function orgReceive(x: Ctx, accept: FCmd, reject: FCmd): FCmd {
+  const v = x.v;
+  const xm = v.xmit!;
+  const me = x.me;
+  const meP = v.players[me]!;
+  if (!xm.card && counts(meP.area).forgery >= 2 && teammate(x.b, v, me, xm.origin) < 0.85) return reject;
+  // 沒有隊友時，收下已知的第 3 張偽報＝出局＝我方必敗；拒收至少還有機會，所以一律拒收
+  if (xm.card && counts(meP.area).forgery >= 2 && classesOf(xm.card).includes('forgery') && expectedMates(v, x.b, me) < 0.25) return reject;
+  const acceptVal = xmitGainFor(x, me);
+  const rejectVal = xm.mode === 'courier' ? xmitGainFor(x, xm.sender) : chainGain(x, xm.dir, xm.pos);
+  return acceptVal >= rejectVal - 0.15 ? accept : reject;
+}
+
 export function normalDecide({ view: v, seat, legal, rng }: BotInput<FView, FCmd>): FCmd {
   if (legal.length === 1) return legal[0]!;
   const d = v.decision!;
@@ -443,9 +466,16 @@ export function normalDecide({ view: v, seat, legal, rng }: BotInput<FView, FCmd
         );
         return bestPick.cmd;
       }
-      const wantUp = v.ruleset === 'brisk' ? rng.float() < 0.5 : null;
-      const ok = legal.filter((c) => c.t === 'pick' && (wantUp === null || c.faceUp === wantUp));
-      return rng.pick(ok.length ? ok : legal);
+      // 組織成員：依技能價值評分選角（只看自己的候選），輕快再依技能類型決定蓋或開
+      return best(
+        legal,
+        (c) => {
+          if (c.t !== 'pick') return -Infinity;
+          const base = orgPickScore(c.character);
+          return v.ruleset === 'brisk' ? base + (c.faceUp === orgWantsFaceUp(c.character) ? 0.3 : 0) : base;
+        },
+        noise,
+      ).cmd;
     }
     case 'main': {
       const r = best(
@@ -463,6 +493,7 @@ export function normalDecide({ view: v, seat, legal, rng }: BotInput<FView, FCmd
       if (!reject) return accept;
       const xm = v.xmit!;
       const meta = { mode: xm.mode, sender: xm.sender, origin: xm.origin };
+      if (myFaction(v, seat) !== 'drifter') return orgReceive(x, accept, reject);
       if (xm.card) return gainOf(v, x.b, seat, classesOf(xm.card), seat, meta) > -0.2 ? accept : reject;
       if (counts(me.area).forgery >= 2 && teammate(x.b, v, seat, xm.origin) < 0.85) return reject;
       return expectedGainUnknown(v, x.b, seat, xm.origin, seat, meta) > 0 ? accept : reject;

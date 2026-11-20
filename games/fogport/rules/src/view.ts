@@ -41,7 +41,9 @@ export function view(s: FState, viewer: Viewer): FView {
       gameUses: [...p.gameUses],
       rejectsThisTurn: p.rejectsThisTurn,
       elimBy: p.elimBy,
-      missionMet: p.missionMet,
+      // 目前只有 hand7 會設這個旗標，不分陣營：人物蓋著時，旗標等於洩漏「它是 hand7 人物」，
+      // 而遊戲仍在進行還代表它不是游離者（游離者達成會立刻獲勝）。所以只在人物公開時給他人看
+      missionMet: self || full || p.charPublic ? p.missionMet : false,
     };
   });
 

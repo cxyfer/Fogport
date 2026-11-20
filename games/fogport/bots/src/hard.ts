@@ -18,8 +18,34 @@ export interface HardOptions {
 /** 需要搜尋的決策；其餘交給中級策略，避免把預算浪費在明顯的略過上 */
 const SEARCHED = new Set(['main', 'transmit', 'receive', 'swap']);
 
+/** 游離者任務進度折算成「幾張真情報」的威脅（約 7 分＝1 張；任務達成＝3 張，與組織湊滿 3 張相當） */
+const DRIFTER_PROGRESS_PER_INTEL = 7;
+
+function snapshotsOf(s: FState) {
+  return s.players.map((p) => ({
+    seat: p.seat,
+    alive: p.alive,
+    area: p.area,
+    character: p.character,
+    elimBy: p.elimBy,
+    missionMet: p.missionMet,
+    handCount: p.hand.length,
+  }));
+}
+
+/** 其他存活游離者（不含我）中最接近達成任務者的進度，以「幾張真情報」計（0–3） */
+function drifterThreat(s: FState, me: SeatId, snaps: ReturnType<typeof snapshotsOf>): number {
+  let worst = 0;
+  for (const p of s.players) {
+    if (!p.alive || p.seat === me || p.identity.faction !== 'drifter') continue;
+    const prog = drifterMissionScore(s.ruleset, s.n, p.seat, snaps);
+    worst = Math.max(worst, prog.met ? 3 : Math.min(3, Math.max(0, prog.score) / DRIFTER_PROGRESS_PER_INTEL));
+  }
+  return worst;
+}
+
 /** 用對局中的真實 state 評估我方處境，回傳 [0, 1] */
-function evaluate(s: FState, me: SeatId): number {
+export function evaluate(s: FState, me: SeatId): number {
   if (s.end) return s.end.winners.includes(me) ? 1 : s.end.reason === 'cap' ? 0.4 : 0;
   const self = s.players[me]!;
   if (!self.alive) {
@@ -33,16 +59,10 @@ function evaluate(s: FState, me: SeatId): number {
     const k = counts(p.area);
     for (const g of ['tide', 'amber'] as const) if (g !== f && p.identity.faction === g) theirs = Math.max(theirs, k[g]);
   }
+  const snaps = snapshotsOf(s);
+  // 其他游離者先達成任務我就輸了：組織與游離者都要把它算進對手的進度
+  theirs = Math.max(theirs, drifterThreat(s, me, snaps));
   if (f === 'drifter') {
-    const snaps = s.players.map((p) => ({
-      seat: p.seat,
-      alive: p.alive,
-      area: p.area,
-      character: p.character,
-      elimBy: p.elimBy,
-      missionMet: p.missionMet,
-      handCount: p.hand.length,
-    }));
     const prog = drifterMissionScore(s.ruleset, s.n, me, snaps);
     if (prog.met) return 1;
     const mine = Math.max(0, prog.score / 5);

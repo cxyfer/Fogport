@@ -8,7 +8,8 @@ export { easy } from './easy';
 export { normal, normalDecide } from './normal';
 export { hard, makeHard, type HardOptions } from './hard';
 export { beliefs } from './belief';
-export { runMatch, type SimResult, type SimOptions } from './sim';
+export { runMatch, type SimResult, type SimOptions, type SimSeat } from './sim';
+export * from './stats';
 
 export const fogportBots: BotProvider<FView, FCmd> = {
   gameId: 'fogport',

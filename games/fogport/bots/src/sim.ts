@@ -1,4 +1,5 @@
-import { fogport, type FCmd, type FState, type FView } from '@fogport/rules';
+import { characterDef, type MissionId } from '@fogport/content';
+import { PARAMS, counts, fogport, missionMet, type FCmd, type FState, type FView } from '@fogport/rules';
 import { canonical, makeRng, seatViewer, stateHash, type BotLevel, type BotPolicy, type SeatId } from '@platform/game-sdk';
 import { checkRedaction, replay, seedBytes } from '@platform/game-sdk/testing';
 import { easy } from './easy';
@@ -19,6 +20,22 @@ export interface SimOptions {
   hardBudgetMs?: number;
 }
 
+export interface SimSeat {
+  seat: SeatId;
+  faction: string;
+  level: BotLevel;
+  win: boolean;
+  eliminated: boolean;
+  /** 最終選定的人物（尚未選定為 null） */
+  character: string | null;
+  /** 該人物的機密任務；統計游離者的任務勝率用 */
+  mission: MissionId | null;
+  /** 終局時機密任務條件成立 */
+  missionMet: boolean;
+  /** 終局時真情報張數達到 drifterTrueWin（輕快 true6；經典為 false） */
+  trueWinMet: boolean;
+}
+
 export interface SimResult {
   rulesetId: string;
   seatCount: number;
@@ -27,7 +44,7 @@ export interface SimResult {
   turns: number;
   reason: string | null;
   /** 每個座位的陣營與勝負 */
-  seats: Array<{ seat: SeatId; faction: string; level: BotLevel; win: boolean; eliminated: boolean }>;
+  seats: SimSeat[];
   failures: string[];
   ms: number;
 }
@@ -107,13 +124,20 @@ export function runMatch(o: SimOptions): SimResult {
     steps,
     turns: s.turn,
     reason: s.end?.reason ?? null,
-    seats: s.players.map((p) => ({
-      seat: p.seat,
-      faction: p.identity.faction,
-      level: o.levels[p.seat]!,
-      win: winners.has(p.seat),
-      eliminated: p.out !== null,
-    })),
+    seats: s.players.map((p) => {
+      const trueWin = PARAMS[s.ruleset].drifterTrueWin;
+      return {
+        seat: p.seat,
+        faction: p.identity.faction,
+        level: o.levels[p.seat]!,
+        win: winners.has(p.seat),
+        eliminated: p.out !== null,
+        character: p.character,
+        mission: p.character ? characterDef(p.character).mission : null,
+        missionMet: p.character !== null && missionMet(s, p),
+        trueWinMet: trueWin !== null && counts(p.area).trueCards >= trueWin,
+      };
+    }),
     failures,
     ms: performance.now() - t0,
   };

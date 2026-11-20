@@ -132,6 +132,33 @@ describe('R-VIS 資訊可見性（RULES §10）', () => {
     expect(view(s, seatViewer(0)).players[0]!.hand).toHaveLength(4);
   });
 
+  it('任務達成旗標：人物蓋著時只有自己（與全知）看得到，公開後才對所有人可見', () => {
+    // h02 的機密任務是 hand7；輕快開局人物蓋著。旗標不分陣營都會設，所以它會洩漏「蓋著的人物是 hand7」
+    // 與「對局還在進行，所以不是游離者」
+    const base = start({ ruleset: 'brisk', n: 4, chars: ['h01', 'h02', 'h03', 'h05'], factions: ['tide', 'amber', 'tide', 'amber'] });
+    const s = clone(base, (t) => {
+      t.players[1]!.missionMet = true;
+    });
+    expect(s.players[1]!.charPublic).toBe(false);
+    expect(view(s, seatViewer(1)).players[1]!.missionMet).toBe(true);
+    expect(view(s, OMNISCIENT).players[1]!.missionMet).toBe(true);
+    for (const seat of [0, 2, 3]) expect(view(s, seatViewer(seat)).players[1]!.missionMet).toBe(false);
+    expect(view(s, SPECTATOR).players[1]!.missionMet).toBe(false);
+    // 人物公開（翻開）之後，他人也看得到
+    const open = clone(s, (t) => {
+      t.players[1]!.charPublic = true;
+      t.players[1]!.faceUp = true;
+    });
+    expect(view(open, seatViewer(0)).players[1]!.missionMet).toBe(true);
+    // 蓋著的人物與旗標不能讓兩個只差在「他人人物是不是 hand7」的 state 對同一位 viewer 產生不同的 view
+    const other = clone(s, (t) => {
+      t.players[1]!.missionMet = false;
+      t.players[1]!.options = t.players[1]!.options.map((o) => (o === 'h02' ? 'h04' : o));
+      t.players[1]!.character = 'h04';
+    });
+    expect(JSON.stringify(view(s, seatViewer(0)))).toBe(JSON.stringify(view(other, seatViewer(0))));
+  });
+
   it('誰在回應窗口提交或略過：只有自己知道', () => {
     const pick = picker('brisk');
     const x = pick(and(sealedCw, single('tide')));

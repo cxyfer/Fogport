@@ -8,8 +8,9 @@
 
 | ID | 決定 | 依據／理由 |
 |---|---|---|
-| D-GIT-01 | repo 沒有 remote，所以不建 PR。規格文件先以 `📝 docs` 提交到 `master` 當基準，所有實作放在 `feat/initial-build` 分支（worktree：`.worktrees/initial-build`），每完成一個部分 commit 一次。複核後由你決定是否合併 | 全域 Git 流程第 6 條：沒有 remote 時不強制 PR；不自行 merge |
+| D-GIT-01 | repo 沒有 remote，所以不建 PR。規格文件先以 `📝 docs` 提交到 `master` 當基準，所有實作放在 `feat/initial-build` 分支（worktree：`.worktrees/initial-build`），每完成一個部分 commit 一次。複核後由你決定是否合併（已合併進 `master`，分支與 worktree 已移除，見 D-GIT-05） | 全域 Git 流程第 6 條：沒有 remote 時不強制 PR；不自行 merge |
 | D-GIT-03 | 複核時決定平台與遊戲分開發佈（ADR-0005）。因為 `feat/initial-build` 還沒合併，這項改動延續在同一個分支上，不另開分支 | 你複核的就是這個分支；分開開分支反而要處理兩條分支的相依 |
+| D-GIT-05 | 2026-11-21 清理：電腦反制游離者的 `feat/faction-counter-drifter`（17 個 commit）已 squash 成 `master` 的 21c672f，兩者 tree 完全相同（hash `b5e8942`），因此刪除該分支與 `.worktrees/faction-counter-drifter`；`feat/initial-build` 同樣已合併，分支與 worktree 都不存在。目前只剩 `master`，repo 仍沒有 remote | 沒有未合併內容；squash 後 `git branch -d` 會因祖先關係判定為未合併，改以比對 tree hash 確認後用 `-D` 刪除 |
 | D-GIT-04 | 平台與遊戲維持在同一個倉庫，不拆 repo（2026-11-15 複核時決定）。等 katan 接入、或平台與遊戲由不同的人維護時再拆：屆時先發佈 `game-sdk`、`ui-kit`、`game-build` 三個套件（版本對齊 `SDK_VERSION`），平台測試改用玩具遊戲，再把 `games/fogport/` 移成獨立倉庫，平台留在原倉庫 | 部署已由 ADR-0005 分開；現在拆只會讓合約（仍是草案）的每次修改都要跨兩個倉庫發版 |
 | D-GIT-02 | 規格文件狀態仍是「草案」。本次依 PRD §9、SPEC §15、RULES §13 等處列出的**預設值**直接實作，視同確認；如果你要推翻某個預設，從本檔找到對應條目即可定位影響範圍 | 使用者指示「需要決策的地方請協助判斷並記錄」 |
 

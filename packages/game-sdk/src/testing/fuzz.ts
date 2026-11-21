@@ -1,6 +1,6 @@
 import { canonical, deepFreeze, stateHash } from '../canonical';
 import { makeRng, rngFromInt, type Rng } from '../rng';
-import type { GameModule, Pending, SeatId } from '../types';
+import type { GameModule, Pending, SeatId, SeatInit } from '../types';
 import { seatViewer } from '../types';
 import { checkRedaction } from './redaction';
 import { replay, type LoggedCommand, type MatchSpec } from './replay';
@@ -21,6 +21,12 @@ export interface FuzzOptions<S, C> {
   rulesetIds: string[];
   seatCounts: number[];
   options?: unknown;
+  /**
+   * 選用：產生每局的座位快照（傳給 setup 的第 5 個參數，replay 也用同一份）。
+   * 每局呼叫一次；`rng` 與整批對局共用，所以只有提供此選項時才會影響隨機序列。
+   * 省略時不傳，行為與既有測試完全相同。
+   */
+  seats?: (ctx: { seatCount: number; rng: Rng }) => SeatInit[];
   /** SDK-INV-07 的步數上限 */
   maxSteps?: number;
   /** 每幾步做一次隱藏資訊檢查；0 表示不檢查 */
@@ -127,12 +133,13 @@ export function fuzz<S, C, V, E>(m: GameModule<S, C, V, E>, opts: FuzzOptions<S,
     const counts = opts.seatCounts.filter((n) => n >= ruleset.seats.min && n <= ruleset.seats.max);
     const seatCount = rng.pick(counts.length ? counts : [ruleset.seats.min]);
     const spec: MatchSpec<S> = { rulesetId, options: opts.options ?? {}, seatCount, seed: seedBytes(rng.u32()) };
+    if (opts.seats) spec.seats = opts.seats({ seatCount, rng });
     const fail = (invariant: string, step: number, detail: string) =>
       report.failures.push({ invariant, game: g, step, detail: `[${rulesetId} ${seatCount}p] ${detail}` });
 
     let s: S;
     try {
-      s = m.setup(spec.rulesetId, spec.options, spec.seatCount, spec.seed);
+      s = m.setup(spec.rulesetId, spec.options, spec.seatCount, spec.seed, spec.seats);
     } catch (e) {
       fail('setup', 0, String(e));
       continue;

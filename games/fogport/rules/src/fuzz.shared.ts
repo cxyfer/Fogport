@@ -6,6 +6,7 @@ import { sampleWorld } from './sample';
 import { view } from './view';
 
 const SEATS = [3, 4, 5, 6, 7, 8, 9];
+const LEGAL_MAX = 300;
 
 /** 共用的 fuzz 測試組：全檢查（SDK-INV-01～08）＋輕量大量局＋不可區分性 */
 export function fuzzSuite(rulesetId: string, seed: number): void {
@@ -57,6 +58,9 @@ export function fuzzSuite(rulesetId: string, seed: number): void {
       extraCheck: (s) => {
         for (let seat = 0; seat < s.n; seat++) {
           const v = view(s, seatViewer(seat));
+          // legal 清單大小有上限（ENGINE_DESIGN §2.7）：超過代表有指令組合爆炸
+          const n = fogport.legal(v, seat).length;
+          if (n > LEGAL_MAX) return `seat ${seat}: legal size ${n} > ${LEGAL_MAX}`;
           const w = sampleWorld(v, seat, r);
           checked++;
           if (canonical(v) !== canonical(view(w, seatViewer(seat)))) return `seat ${seat}: view differs after sampleWorld`;

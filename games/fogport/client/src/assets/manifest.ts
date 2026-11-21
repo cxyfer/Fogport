@@ -1,5 +1,5 @@
 import { ACTION_IDS, CHARACTERS } from '@fogport/content';
-import { ICON_NAMES } from './icons';
+import { ACTION_ICON_NAMES, ICON_NAMES } from './icons';
 
 /**
  * 資產 manifest（ART §11）：以 id 對應資產。
@@ -7,6 +7,7 @@ import { ICON_NAMES } from './icons';
  */
 export const ASSET_IDS: readonly string[] = [
   ...ICON_NAMES.map((n) => `icon/${n}`),
+  ...ACTION_ICON_NAMES.map((a) => `icon/action-${a}`),
   'mark/class-tide',
   'mark/class-amber',
   'mark/class-forgery',

@@ -1,15 +1,7 @@
-import {
-  cardDef,
-  characterDef,
-  passiveSkill,
-  type CardDef,
-  type CharacterDef,
-  type Dir,
-  type PassiveEffect,
-} from '@fogport/content';
+import { cardDef, characterDef, type CardDef, type CharacterDef, type Dir } from '@fogport/content';
 import { makeRng, type SeatId } from '@platform/game-sdk';
 import { paramsById, type RulesetParams } from './params';
-import type { AreaEntry, FEvent, FState, PState, Step } from './types';
+import type { FEvent, FState, PState, Step } from './types';
 
 export const P = (s: { rulesetId: string }): RulesetParams => paramsById(s.rulesetId);
 
@@ -38,29 +30,28 @@ export function seatsFrom(from: SeatId, dir: Dir, n: number): SeatId[] {
   return out;
 }
 
-export function nextAlive(s: { n: number; players: Array<{ alive: boolean }> }, from: SeatId, dir: Dir = 'cw'): SeatId {
+export function nextAlive(s: { n: number; players: ReadonlyArray<{ alive: boolean }> }, from: SeatId, dir: Dir = 'cw'): SeatId {
   for (const x of seatsFrom(from, dir, s.n)) if (s.players[x]!.alive) return x;
   return from;
 }
 
-export function aliveSeats(s: { players: Array<{ alive: boolean; seat: SeatId }> }): SeatId[] {
+/** 手牌張數（公開）：FState 讀 hand，FView 讀 handCount；SkillImpl.when 等只吃 ViewLike 的地方使用 */
+export function handCountOf(v: { players: ReadonlyArray<object> }, seat: SeatId): number {
+  const p = v.players[seat] as { hand?: string[]; handCount?: number } | undefined;
+  return p?.handCount ?? p?.hand?.length ?? 0;
+}
+
+export function aliveSeats(s: { players: ReadonlyArray<{ alive: boolean; seat: SeatId }> }): SeatId[] {
   return s.players.filter((p) => p.alive).map((p) => p.seat);
 }
 
 /** 存活玩家之間的相鄰關係 */
-export function adjacent(s: { n: number; players: Array<{ alive: boolean }> }, a: SeatId, b: SeatId): boolean {
+export function adjacent(s: { n: number; players: ReadonlyArray<{ alive: boolean }> }, a: SeatId, b: SeatId): boolean {
   if (a === b) return false;
   return nextAlive(s, a, 'cw') === b || nextAlive(s, a, 'ccw') === b;
 }
 
-/** 被動技能只在人物翻開、而且玩家存活時生效（D-RULE-05） */
-export function passiveOn(p: PState, effect: PassiveEffect): boolean {
-  if (!p.alive || !p.faceUp) return false;
-  const c = charOf(p);
-  return !!c && passiveSkill(c)?.effect === effect;
-}
-
-export function counts(area: AreaEntry[]) {
+export function counts(area: ReadonlyArray<{ card: string }>) {
   let tide = 0;
   let amber = 0;
   let forgery = 0;
@@ -90,20 +81,28 @@ export function rng(s: FState) {
   return makeRng(s.rng);
 }
 
-/** 抽牌：牌堆空了就把棄牌堆洗回去；兩者都空就少抽 */
+/** 牌庫不足 n 張時把棄牌堆洗入（D-RULE-20）；洗完仍不足就有多少算多少。要先洗牌、再檢視 */
+export function ensureDeck(s: FState, n: number, ev: FEvent[]): void {
+  if (s.deck.length >= n || !s.discard.length) return;
+  // 牌庫還有牌時，棄牌堆洗好放在底下（陣列前端），原牌庫留在上面
+  const shuffled = rng(s).shuffle(s.discard);
+  s.discard = [];
+  for (const c of shuffled) delete s.known[c];
+  s.deck = [...shuffled, ...s.deck];
+  ev.push({ t: 'reshuffle', count: shuffled.length });
+}
+
+/** 抽牌：牌堆不足就把棄牌堆洗回去；兩者都空就少抽 */
 export function drawCards(s: FState, seat: SeatId, n: number, ev: FEvent[]): string[] {
   const p = s.players[seat]!;
   const got: string[] = [];
   for (let i = 0; i < n; i++) {
-    if (!s.deck.length) {
-      if (!s.discard.length) break;
-      s.deck = rng(s).shuffle(s.discard);
-      s.discard = [];
-      ev.push({ t: 'reshuffle', count: s.deck.length });
-    }
+    if (!s.deck.length) ensureDeck(s, 1, ev);
+    if (!s.deck.length) break;
     const c = s.deck.pop()!;
     p.hand.push(c);
-    s.known[c] = [seat];
+    // 抽牌者一定知道這張；先前看過牌庫頂的人（沒有洗過牌）也記得，所以是聯集不是覆蓋
+    s.known[c] = union(s.known[c] ?? [], [seat]);
     got.push(c);
   }
   if (got.length) ev.push({ t: 'draw', seat, count: got.length, cards: got });
@@ -121,6 +120,21 @@ export function toDiscard(s: FState, token: string): void {
   s.discard.push(token);
 }
 
+/** 牌移出遊戲（探口風、委託）：只有 knownBy 知道是哪張 */
+export function exileCard(s: FState, token: string, knownBy: SeatId[], ev: FEvent[]): void {
+  delete s.known[token];
+  const k = [...new Set(knownBy)].sort((a, b) => a - b);
+  s.exile.push({ card: token, knownBy: k });
+  ev.push({ t: 'exile', card: token, knownBy: [...k] });
+}
+
+/** 使用過的牌離開堆疊：面朝下使用的牌移出遊戲（不進公開的棄牌堆，B4），其餘進棄牌堆 */
+export function retireCard(s: FState, item: { card: string | null; knownBy?: SeatId[] }, ev: FEvent[]): void {
+  if (!item.card) return;
+  if (item.knownBy) exileCard(s, item.card, item.knownBy, ev);
+  else toDiscard(s, item.card);
+}
+
 /** 手牌移到另一人手上；knownTo＝之後知道這張牌在哪的座位 */
 export function moveCard(s: FState, from: SeatId, to: SeatId, token: string, knownTo: SeatId[]): void {
   removeFromHand(s.players[from]!, token);
@@ -131,3 +145,6 @@ export function moveCard(s: FState, from: SeatId, to: SeatId, token: string, kno
 export function union(a: SeatId[], b: SeatId[]): SeatId[] {
   return [...new Set([...a, ...b])].sort((x, y) => x - y);
 }
+
+/** 本回合的回合玩家不在 flow 之外，這裡只提供一個空的事件陣列給純函式使用時的預設值 */
+export const noEvents = (): FEvent[] => [];

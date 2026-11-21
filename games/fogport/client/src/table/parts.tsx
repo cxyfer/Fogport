@@ -1,13 +1,13 @@
 // 牌桌的子元件：座位、情報區、人物卡、桌心
-import { cardDef, characterDef, CONTENT_TEXT, isCardToken, type IntelClass, type Locale, type RulesetKey } from '@fogport/content';
+import { cardDef, characterDef, CONTENT_TEXT, isCardToken, missionOf, skillsOf, type IntelClass, type Locale, type RulesetKey } from '@fogport/content';
 import type { AreaEntry, DView, FView, PView, StackItem } from '@fogport/rules';
 import type { SeatId } from '@platform/game-sdk';
 import { TimerRing, useCountdown, type TableSeat } from '@platform/ui-kit';
 import type { CSSProperties } from 'react';
 import { CardFace, ClassMark, FactionMark, FolderBack, Icon, IntelStrip, Portrait, Stamp } from '../assets';
-import { itemName, skillTag, type T } from './text';
+import { itemName, skillTag, trigName, type T } from './text';
 
-export type Flash = { kind: 'received' | 'reject' | 'void' | 'arrive'; key: number };
+export type Flash = { kind: 'received' | 'reject' | 'void' | 'arrive' | 'show' | 'rescued'; key: number };
 
 export function counts(area: AreaEntry[]): Record<IntelClass, number> {
   const out: Record<IntelClass, number> = { tide: 0, amber: 0, forgery: 0 };
@@ -22,6 +22,7 @@ export function actingSeats(d: DView | null): SeatId[] {
   if (!d) return [];
   if (d.k === 'pick') return d.waiting;
   if (d.k === 'window') return d.seats;
+  if (d.k === 'offer') return d.seats;
   return [d.seat];
 }
 
@@ -115,7 +116,7 @@ export function Seat({
   const c = CONTENT_TEXT[locale];
   const remaining = useCountdown(deadline, serverNow);
   const name = info?.name ?? `#${p.seat + 1}`;
-  const charName = p.character ? c.characters[p.character]?.name : null;
+  const charName = p.character ? c.characters[p.character as keyof typeof c.characters]?.name : null;
   const winner = v.end?.winners.includes(p.seat);
   const cls = [
     'fp-seat',
@@ -167,8 +168,7 @@ export function Seat({
         <span className="fp-seat__stamp">
           <Stamp kind={p.out === 'eliminated' ? 'eliminated' : 'knocked-out'} locale={locale} size={92} />
         </span>
-      )}
-      {winner && (
+      )}      {winner && (
         <span className="fp-seat__stamp is-win">
           <Stamp kind="winner" locale={locale} size={92} />
         </span>
@@ -193,21 +193,25 @@ export function Seat({
   );
 }
 
-/** 人物卡：肖像、技能、機密任務（自己的人物與選人物時使用） */
+/** 人物卡：肖像、技能、暗線使命（自己的人物與選人物時使用） */
 export function CharacterCard({ id, ruleset, locale, t, compact }: { id: string; ruleset: RulesetKey; locale: Locale; t: T; compact?: boolean }) {
   const c = CONTENT_TEXT[locale];
   const def = characterDef(id);
-  const ch = c.characters[id];
+  const ch = c.characters[id as keyof typeof c.characters];
+  const skills = skillsOf(def, ruleset);
+  const mission = missionOf(def, ruleset);
   return (
     <div className={`fp-char${compact ? ' is-compact' : ''}`}>
       <Portrait id={id} size={compact ? 72 : 112} title={ch?.name} />
       <div className="fp-char__text">
         <div className="fp-char__name">
           {ch?.name} <small>{ch?.title}</small>
+          <span className="fp-tag">{c.genders[def.gender]}</span>
+          {def.loseAtIntel !== undefined && <span className="fp-tag fp-tag--danger">{t('fogport.label.loseAtIntel', { n: def.loseAtIntel })}</span>}
         </div>
         <ul className="fp-char__skills" aria-label={t('fogport.label.skills')}>
-          {def.skills.map((s) => {
-            const tag = skillTag(locale, s.id, ruleset);
+          {skills.map((s) => {
+            const tag = skillTag(locale, s.id);
             return (
               <li key={s.id}>
                 <b>{c.skills[s.id]?.name}</b>
@@ -218,7 +222,7 @@ export function CharacterCard({ id, ruleset, locale, t, compact }: { id: string;
           })}
         </ul>
         <div className="fp-char__mission">
-          <span className="fp-tag fp-tag--brass">{t('fogport.label.mission')}</span> {c.missions[def.mission]}
+          <span className="fp-tag fp-tag--brass">{c.terms.mission}</span> {mission ? c.missions[mission.id] : t('fogport.label.noMission')}
         </div>
       </div>
     </div>
@@ -230,7 +234,7 @@ function StackEntry({ item, locale, t, name }: { item: StackItem; locale: Locale
     <li className={`fp-stack__item${item.voided ? ' is-voided' : ''}`}>
       <span className="fp-stack__who">{name(item.by)}</span>
       <span className="fp-stack__what">{itemName(locale, item)}</span>
-      {item.target !== null && <span className="fp-stack__target">→ {name(item.target)}</span>}
+      {item.targets.length > 0 && <span className="fp-stack__target">→ {item.targets.map(name).join('、')}</span>}
       {item.voided && <span className="fp-tag fp-tag--danger">{t('fogport.label.voided')}</span>}
     </li>
   );
@@ -315,6 +319,11 @@ export function Center({ v, t, locale, name, xmitKey, voidKey }: { v: FView; t: 
         <div className="fp-window">
           <Icon name="response" size={16} /> {c.points[d.point]}
           <span className="fp-window__seats">{t('fogport.label.windowSeats', { names: d.seats.map(name).join('、') })}</span>
+        </div>
+      )}
+      {d?.k === 'offer' && (
+        <div className="fp-window">
+          <Icon name="response" size={16} /> {t('fogport.label.offerWindow', { trigger: trigName(t, d.trig.id) })}
         </div>
       )}
     </div>

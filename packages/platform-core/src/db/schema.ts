@@ -14,6 +14,8 @@ export interface UsersTable {
   role: 'user' | 'admin';
   created_at: number;
   banned_at: number | null;
+  /** 選填的玩家性別（P-ID-11）；null＝未填。只供對局開始時快照，不對外公開 */
+  gender: 'male' | 'female' | null;
 }
 
 export interface CredentialsTable {
@@ -96,6 +98,8 @@ export interface MatchSeatsTable {
   result: string | null;
   team: string | null;
   stats: string | null;
+  /** 開局時的性別快照（P-REC-06）；電腦、未填、舊對局為 null。重播與重建只讀這一欄 */
+  gender: 'male' | 'female' | null;
 }
 
 export interface MatchCommandsTable {

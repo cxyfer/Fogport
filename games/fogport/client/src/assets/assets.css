@@ -232,6 +232,29 @@
   color: var(--brass-300);
 }
 
+.fa-gallery__filter {
+  display: inline-flex;
+  gap: var(--sp-1);
+  margin-left: var(--sp-3);
+  vertical-align: middle;
+}
+
+.fa-gallery__filter button {
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--ink-600);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-on-ink-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.fa-gallery__filter button[aria-pressed='true'] {
+  border-color: var(--brass-500);
+  color: var(--brass-300);
+}
+
 .fa-gallery__grid {
   display: flex;
   flex-wrap: wrap;
@@ -251,6 +274,28 @@
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--text-on-ink-muted);
+}
+
+.fa-gallery__sub {
+  margin: var(--sp-3) 0 var(--sp-2);
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  color: var(--text-on-ink-muted);
+}
+
+/* 功能牌圖示：大、小與放在紙面上各一個，檢查小尺寸的辨識度 */
+.fa-gallery__sizes {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.fa-gallery__paper {
+  display: inline-flex;
+  padding: var(--sp-1);
+  border-radius: 4px;
+  background: var(--paper-50);
+  color: var(--ink-800);
 }
 
 .fa-gallery__pair {

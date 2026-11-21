@@ -1,4 +1,3 @@
-import type { MissionId } from '@fogport/content';
 import type { SimResult, SimSeat } from './sim';
 
 /** 模擬結果的統計與 Markdown 呈現（scripts/sim.ts 使用；邏輯放這裡才能測試） */
@@ -85,7 +84,7 @@ export function seatRates(results: SimResult[], filter: SeatFilter = () => true)
 }
 
 export interface MissionRow {
-  mission: MissionId;
+  mission: string;
   picks: number;
   wins: number;
   rate: number;
@@ -94,7 +93,7 @@ export interface MissionRow {
 }
 
 function missionRows(seats: Array<{ s: SimSeat }>): MissionRow[] {
-  const by = new Map<MissionId, MissionRow>();
+  const by = new Map<string, MissionRow>();
   for (const { s } of seats) {
     if (!isDrifter(s) || !s.mission) continue;
     const cur = by.get(s.mission) ?? { mission: s.mission, picks: 0, wins: 0, rate: 0, trueWin: 0 };

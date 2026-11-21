@@ -1,4 +1,4 @@
-import { CONTENT_TEXT, characterDef } from '@fogport/content';
+import { CONTENT_TEXT, characterDef, missionOf } from '@fogport/content';
 import type { FCmd, FEvent, FView, StackItem } from '@fogport/rules';
 import type { SeatId } from '@platform/game-sdk';
 import { TimerRing, useCountdown, type TableProps } from '@platform/ui-kit';
@@ -6,9 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { CardFace, FactionMark, FolderBack, Portrait } from '../assets';
 import { actingSeats, AreaStrips, AreaSummary, Center, CharacterCard, Seat, type Flash } from './parts';
 import { cardUsable, clickCard, clickSeat, looseCommands, refine, simpleCommands, skillIds, type Draft } from './selection';
-import { describeCmd, describeEvent, content, type T } from './text';
+import { content, describeCmd, describeEvent, optLabel, questionLabel, trigName, type T } from './text';
 
 type Props = TableProps<FView, FCmd, FEvent>;
+type Choice = Extract<NonNullable<FView['decision']>, { k: 'choose' | 'setup' }>;
 
 const MAX_LOG = 300;
 
@@ -43,13 +44,7 @@ export function FogportTable(props: Props) {
   const logSeq = useRef(0);
   const logRef = useRef<HTMLOListElement>(null);
 
-  // 只剩單一類型而且都要選目標（尾聲／燈號）時，直接進入選目標
-  const effective: Draft = useMemo(() => {
-    if (Object.keys(draft).length) return draft;
-    if (legal.length && legal.every((c) => c.t === 'heir')) return { t: 'heir' };
-    return draft;
-  }, [draft, legal]);
-  const need = useMemo(() => refine(legal, effective), [legal, effective]);
+  const need = useMemo(() => refine(legal, draft), [legal, draft]);
 
   // 決策改變時，若草稿已經不合法就清掉
   useEffect(() => {
@@ -85,7 +80,9 @@ export function FogportTable(props: Props) {
       if (e.t === 'received') fl[e.seat] = { kind: 'received', key: logSeq.current };
       if (e.t === 'reject') fl[e.seat] = { kind: 'reject', key: logSeq.current };
       if (e.t === 'arrive') fl[e.seat] = { kind: 'arrive', key: logSeq.current };
-      if (e.t === 'transmit' || e.t === 'swap' || e.t === 'redirect') setXmitKey((k) => k + 1);
+      if (e.t === 'show') fl[e.seat] = { kind: 'show', key: logSeq.current };
+      if (e.t === 'rescued') fl[e.seat] = { kind: 'rescued', key: logSeq.current };
+      if (e.t === 'transmit' || e.t === 'replace' || e.t === 'area-move') setXmitKey((k) => k + 1);
       if (e.t === 'resolve' && e.voided) setVoidKey((k) => k + 1);
     });
     if (replay) setLog(lines.slice(-MAX_LOG));
@@ -138,9 +135,9 @@ export function FogportTable(props: Props) {
   const acting = new Set(actingSeats(v.end ? null : v.decision));
   const targetSeats = new Set(need.kind === 'target' ? need.seats : []);
   const pickable = new Set(need.kind === 'ref' ? need.options.map((o) => `${o.target}|${o.ref}`) : []);
-  const onPickRef = (seat: SeatId, ref: string) => setDraft((d) => ({ ...d, target: seat, ref }));
+  const onPickRef = (seat: SeatId, ref: string) => setDraft((d) => ({ ...d, targets: [seat], ref }));
   const onTarget = (seat: SeatId) => {
-    const nd = clickSeat(legal, effective, seat);
+    const nd = clickSeat(legal, draft, seat);
     if (nd) setDraft(nd);
   };
 
@@ -186,7 +183,7 @@ export function FogportTable(props: Props) {
         <MyArea
           {...props}
           mySeat={mySeat}
-          draft={effective}
+          draft={draft}
           setDraft={setDraft}
           need={need}
           busy={busy}
@@ -256,6 +253,11 @@ function statusLine(v: FView, t: T, nameOf: (s: SeatId) => string): string {
       return t('fogport.prompt.receive.other', { name: nameOf(d.seat) });
     case 'window':
       return t('fogport.label.windowSeats', { names: d.seats.map(nameOf).join('、') });
+    case 'offer':
+      return t('fogport.prompt.offer.other');
+    case 'choose':
+    case 'setup':
+      return t('fogport.prompt.other', { name: nameOf(d.seat) });
     default:
       return t('fogport.prompt.other', { name: nameOf(d.seat) });
   }
@@ -283,35 +285,22 @@ function promptText(v: FView, seat: SeatId, legal: FCmd[], queued: FCmd | null, 
       if (!d.seats.includes(seat)) return t('fogport.prompt.window.wait', { point });
       if (d.mine || queued) return t('fogport.prompt.window.sent');
       // 平台已替沒有合法回應的座位自動略過（D-PLAT-02），但窗口仍會保持最短時間以免洩漏誰有牌
-      if (!legal.length) return t('fogport.prompt.window.none', { point });
+      if (legal.length <= 1) return t('fogport.prompt.window.none', { point });
       return t('fogport.prompt.window', { point });
     }
-    case 'give':
-      return mine ? t('fogport.prompt.give', { name: nameOf(d.to) }) : t('fogport.prompt.other', { name: nameOf(d.seat) });
-    default:
-      return mine ? t(`fogport.prompt.${d.k}`) : t('fogport.prompt.other', { name: nameOf(d.seat) });
-  }
-}
-
-function confirmLabel(cmd: FCmd, t: T, locale: Props['locale'], nameOf: (s: SeatId) => string): string {
-  const x = content(locale);
-  switch (cmd.t) {
-    case 'play':
-      return t('fogport.btn.play', { name: x.card(cmd.card) });
-    case 'skill':
-      return t('fogport.btn.skill', { name: x.skill(cmd.skill) });
-    case 'transmit':
-      return t('fogport.btn.transmit');
+    case 'offer': {
+      if (!d.seats.includes(seat)) return t('fogport.prompt.offer.other');
+      if (d.mine || queued) return t('fogport.prompt.offer.sent');
+      if (legal.length <= 1) return t('fogport.prompt.offer.none');
+      return t('fogport.prompt.offer', { trigger: trigName(t, d.trig.id) });
+    }
+    case 'choose':
+    case 'setup':
+      return mine ? t('fogport.prompt.choose') : t('fogport.prompt.other', { name: nameOf(d.seat) });
     case 'discard':
-      return t('fogport.btn.discard');
-    case 'give':
-      return t('fogport.btn.give');
-    case 'swap':
-      return t('fogport.btn.swap');
-    case 'heir':
-      return t('fogport.btn.heir', { name: nameOf(cmd.target) });
+      return mine ? t('fogport.prompt.discard') : t('fogport.prompt.other', { name: nameOf(d.seat) });
     default:
-      return describeCmd(cmd, t, locale, nameOf);
+      return mine ? t('fogport.prompt.other', { name: nameOf(seat) }) : t('fogport.prompt.other', { name: nameOf((d as { seat: SeatId }).seat) });
   }
 }
 
@@ -339,14 +328,17 @@ function MyArea(
   const me = v.players[mySeat]!;
   const c = CONTENT_TEXT[locale];
   const remaining = useCountdown(props.deadlines[mySeat], props.serverNow);
-  const simple = Object.keys(draft).length ? [] : simpleCommands(legal);
   const skills = skillIds(legal);
   const queued = props.queued;
+  const d = v.decision;
+  const isChoice = (d?.k === 'choose' || d?.k === 'setup') && d.seat === mySeat;
+  const simple = Object.keys(draft).length || isChoice ? [] : simpleCommands(legal);
   // 重播沒有合法指令可言：改顯示目前輪到誰，避免出現「已送出，等待…」這類即時對局的提示
   const prompt = props.mode === 'replay' ? statusLine(v, t, nameOf) || t('fogport.prompt.replay') : promptText(v, mySeat, legal, queued, t, locale, nameOf);
-  const active = me.character ? characterDef(me.character).skills.find((s) => s.kind === 'active') : undefined;
-  const timeoutTotal = v.decision?.k === 'window' ? 8_000 : v.decision?.k === 'main' ? 40_000 : 20_000;
+  const offer = d?.k === 'offer' && d.seats.includes(mySeat) ? d : null;
+  const timeoutTotal = d?.k === 'window' || d?.k === 'offer' ? 8_000 : d?.k === 'main' ? 40_000 : 20_000;
   const winner = v.end?.winners.includes(mySeat);
+  const hasDraft = Object.keys(draft).length > 0;
 
   return (
     <div className={`fp-me${props.acting ? ' is-acting' : ''}${!me.alive ? ' is-out' : ''}${props.targetable ? ' is-targetable' : ''}`} data-seat={mySeat}>
@@ -371,7 +363,7 @@ function MyArea(
             {props.seats.find((s) => s.seat === mySeat)?.name}
             {me.character && (
               <span className="fp-me__char">
-                {c.characters[me.character]?.name}
+                {c.characters[me.character as keyof typeof c.characters]?.name}
                 {!me.faceUp && <span className="fp-tag">{t('fogport.label.characterHidden')}</span>}
               </span>
             )}
@@ -379,11 +371,22 @@ function MyArea(
           </div>
           <AreaSummary area={me.area} t={t} locale={locale} />
           <AreaStrips area={me.area} ruleset={v.ruleset} locale={locale} seat={mySeat} pickable={props.pickable} onPick={props.onPickRef} />
+          {me.bond && (
+            <div className="fp-me__known">
+              {t(me.bond.kind === 'nemesis' ? 'fogport.label.bondNemesis' : 'fogport.label.bondEmployer', { name: nameOf(me.bond.seat) })}
+            </div>
+          )}
+          {me.extraMission && (
+            <div className="fp-me__known">
+              {t('fogport.label.extraMission', {
+                mission: c.missions[missionOf(characterDef(me.extraMission), v.ruleset)?.id ?? ''] ?? content(locale).character(me.extraMission),
+              })}
+            </div>
+          )}
           {me.character && (
             <details className="fp-me__details">
               <summary>
-                {t('fogport.label.skills')}・{t('fogport.label.mission')}
-                {me.missionMet && <span className="fp-tag fp-tag--brass">{t('fogport.label.missionMet')}</span>}
+                {t('fogport.label.skills')}・{c.terms.mission}
               </summary>
               <CharacterCard id={me.character} ruleset={v.ruleset} locale={locale} t={t} compact />
             </details>
@@ -397,11 +400,30 @@ function MyArea(
           {remaining !== null && props.acting && <TimerRing remaining={remaining} total={timeoutTotal} bank={props.banks[mySeat]} size={44} />}
           <div className="fp-prompt__text">
             <div>{prompt}</div>
-            {need.kind !== 'none' && need.kind !== 'ready' && Object.keys(draft).length > 0 && (
+            {offer && (
               <div className="fp-prompt__need">
-                {need.kind === 'cards' ? t('fogport.need.cards', { count: need.count }) : t(`fogport.need.${need.kind}`)}
+                {t('fogport.label.offerWindow', { trigger: trigName(t, offer.trig.id) })}
+                {offer.trig.card ? `・${content(locale).card(offer.trig.card)}` : ''}
               </div>
             )}
+            {need.kind !== 'none' && need.kind !== 'ready' && hasDraft && (
+              <div className="fp-prompt__need">
+                {need.kind === 'cards'
+                  ? t('fogport.need.cards', { count: need.count })
+                  : need.kind === 'target'
+                    ? t('fogport.need.target')
+                    : need.kind === 'ref'
+                      ? t('fogport.need.ref')
+                      : need.kind === 'dir'
+                        ? t('fogport.need.dir')
+                        : need.kind === 'mode'
+                          ? t('fogport.need.mode')
+                          : need.kind === 'opt'
+                            ? t('fogport.need.opt')
+                            : t('fogport.need.choose')}
+              </div>
+            )}
+            {draft.targets?.length ? <div className="fp-prompt__need">{t('fogport.label.targets', { names: draft.targets.map(nameOf).join('、') })}</div> : null}
             {queued && <div className="fp-prompt__need">{t('fogport.label.queued', { what: describeCmd(queued, t, locale, nameOf) })}</div>}
             {props.error && (
               <div className="fp-prompt__error" role="alert">
@@ -411,47 +433,61 @@ function MyArea(
           </div>
         </div>
         <div className="fp-prompt__actions">
-          {need.kind === 'ready' && Object.keys(draft).length > 0 && (
+          {need.kind === 'ready' && hasDraft && (
             <button type="button" className="uk-btn uk-btn--primary" disabled={busy} onClick={() => void submit(need.cmd)}>
-              {confirmLabel(need.cmd, t, locale, nameOf)}
+              {describeCmd(need.cmd, t, locale, nameOf)}
             </button>
           )}
+          {need.kind === 'mode' &&
+            need.modes.map((m) => (
+              <button key={m} type="button" className="uk-btn uk-btn--primary" disabled={busy} onClick={() => setDraft({ ...draft, mode: m })}>
+                {t(`fogport.mode.${m}`)}
+              </button>
+            ))}
           {need.kind === 'dir' &&
-            need.dirs.map((d) => (
-              <button key={d} type="button" className="uk-btn uk-btn--primary" disabled={busy} onClick={() => setDraft({ ...draft, dir: d })}>
-                {t(`fogport.btn.dir.${d}`)}
+            need.dirs.map((dir) => (
+              <button key={dir} type="button" className="uk-btn uk-btn--primary" disabled={busy} onClick={() => setDraft({ ...draft, dir })}>
+                {t(`fogport.btn.dir.${dir}`)}
+              </button>
+            ))}
+          {need.kind === 'opt' &&
+            need.options.map((opt) => (
+              <button key={opt} type="button" className="uk-btn uk-btn--primary" disabled={busy} onClick={() => setDraft({ ...draft, opt })}>
+                {optLabel(locale, opt)}
               </button>
             ))}
           {/* 草稿進行中：剩下多個無法再細分的候選；草稿為空：只列沒有牌或技能入口的指令（避免重複按鈕） */}
-          {(Object.keys(draft).length > 0 ? (need.kind === 'choose' ? need.cmds : []) : looseCommands(legal)).map((cmd, i) => (
+          {(hasDraft ? (need.kind === 'choose' ? need.cmds : []) : looseCommands(legal)).map((cmd, i) => (
             <button key={i} type="button" className="uk-btn" disabled={busy} onClick={() => void submit(cmd)}>
-              {confirmLabel(cmd, t, locale, nameOf)}
-            </button>
-          ))}
-          {skills.map((id) => (
-            <button
-              key={id}
-              type="button"
-              className={`uk-btn${draft.skill === id ? ' uk-btn--primary' : ''}`}
-              disabled={busy}
-              onClick={() => setDraft(draft.skill === id ? {} : { skill: id })}
-              title={active ? c.skills[active.id]?.text : undefined}
-            >
-              {t('fogport.btn.skill', { name: c.skills[id]?.name ?? id })}
-            </button>
-          ))}
-          {simple.map((cmd) => (
-            <button
-              key={cmd.t}
-              type="button"
-              className={`uk-btn${cmd.t === 'accept' ? ' uk-btn--primary' : cmd.t === 'reject' ? ' uk-btn--danger' : ''}`}
-              disabled={busy}
-              onClick={() => void submit(cmd)}
-            >
               {describeCmd(cmd, t, locale, nameOf)}
             </button>
           ))}
-          {Object.keys(draft).length > 0 && legal.every((x) => x.t !== 'heir') && (
+          {!isChoice &&
+            skills.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={`uk-btn${draft.skill === id ? ' uk-btn--primary' : ''}`}
+                disabled={busy}
+                onClick={() => setDraft(draft.skill === id ? {} : { skill: id })}
+                title={c.skills[id]?.text}
+              >
+                {t('fogport.btn.skill', { name: c.skills[id]?.name ?? id })}
+              </button>
+            ))}
+          {!isChoice &&
+            simple.map((cmd) => (
+              <button
+                key={cmd.t}
+                type="button"
+                className={`uk-btn${cmd.t === 'accept' ? ' uk-btn--primary' : cmd.t === 'reject' ? ' uk-btn--danger' : ''}`}
+                disabled={busy}
+                onClick={() => void submit(cmd)}
+              >
+                {describeCmd(cmd, t, locale, nameOf)}
+              </button>
+            ))}
+          {hasDraft && (
             <button type="button" className="uk-btn uk-btn--ghost" onClick={() => setDraft({})}>
               {t('fogport.btn.cancel')}
             </button>
@@ -459,9 +495,25 @@ function MyArea(
         </div>
       </div>
 
-      <div className="fp-hand" role="list" aria-label={t('fogport.label.hand')}>
+      {isChoice && (
+        <QuestionPanel
+          choice={d as Choice}
+          legal={legal}
+          t={t}
+          locale={locale}
+          ruleset={v.ruleset}
+          nameOf={nameOf}
+          busy={busy}
+          submit={submit}
+          error={props.error}
+          deadline={props.deadlines[mySeat]}
+          serverNow={props.serverNow}
+        />
+      )}
+
+      <div className={`fp-hand${isChoice ? ' is-muted' : ''}`} role="list" aria-label={t('fogport.label.hand')}>
         {me.hand.map((card) => {
-          const usable = cardUsable(legal, card) || (need.kind === 'cards' && need.options.includes(card));
+          const usable = !isChoice && (cardUsable(legal, card) || (need.kind === 'cards' && need.options.includes(card)));
           const selected = draft.card === card || !!draft.cards?.includes(card);
           return (
             <div role="listitem" key={card} className={`fp-hand__card${selected ? ' is-selected' : ''}`}>
@@ -472,13 +524,126 @@ function MyArea(
                 size="md"
                 selected={selected}
                 highlight={usable && !selected}
-                disabled={legal.length > 0 && !usable}
+                disabled={!isChoice && legal.length > 0 && !usable}
                 onClick={usable || selected ? () => setDraft(clickCard(legal, draft, card)) : undefined}
               />
             </div>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** 通用選擇（choose／setup）：牌、座位、選項、顏色、陣營 */
+function QuestionPanel({
+  choice,
+  legal,
+  t,
+  locale,
+  ruleset,
+  nameOf,
+  busy,
+  submit,
+  error,
+  deadline,
+  serverNow,
+}: {
+  choice: Choice;
+  legal: FCmd[];
+  t: T;
+  locale: Props['locale'];
+  ruleset: FView['ruleset'];
+  nameOf: (s: SeatId) => string;
+  busy: boolean;
+  submit: (c: FCmd) => Promise<void>;
+  error: string | null;
+  deadline: number | undefined;
+  serverNow: () => number;
+}) {
+  const c = CONTENT_TEXT[locale];
+  const q = 'options' in choice.q ? choice.q : null;
+  const sig = q ? JSON.stringify(q) : '';
+  const [state, setState] = useState<{ sig: string; picked: Array<string | number> }>({ sig, picked: [] });
+  const picked = state.sig === sig ? state.picked : [];
+  const setPicked = (p: Array<string | number>) => setState({ sig, picked: p });
+  const remaining = useCountdown(deadline, serverNow);
+  const label = q ? questionLabel(q.label, t) : t('fogport.prompt.choose');
+
+  const same = (a: Array<string | number>, b: Array<string | number>) => {
+    if (a.length !== b.length) return false;
+    const bs = [...b].sort();
+    return [...a].sort().every((x, i) => x === bs[i]);
+  };
+  const chooseCmds = legal.filter((x): x is Extract<FCmd, { t: 'choose' }> => x.t === 'choose');
+  const match = chooseCmds.find((x) => same(x.pick, picked)) ?? null;
+  const doneCmd = chooseCmds.find((x) => x.pick.length === 0) ?? null;
+
+  const max = q && (q.q === 'cards' || q.q === 'seats') ? q.pickMax : 1;
+  const toggle = (v: string | number) => {
+    if (max === 0) return;
+    if (picked.includes(v)) return setPicked(picked.filter((x) => x !== v));
+    if (picked.length >= max) return setPicked([...picked.slice(1), v]);
+    return setPicked([...picked, v]);
+  };
+
+  const optionText = (v: string | number): string => {
+    if (!q) return String(v);
+    if (q.q === 'seats') return nameOf(Number(v));
+    if (q.q === 'color') return c.classes[v as 'tide'];
+    if (q.q === 'faction') return c.factions[v as 'tide']?.name ?? String(v);
+    if (q.q === 'option') return optLabel(locale, String(v));
+    return String(v);
+  };
+
+  return (
+    <div className="fp-choose" role="dialog" aria-modal="false" aria-label={label}>
+      <div className="fp-choose__head">
+        <h3>{label}</h3>
+        {remaining !== null && <TimerRing remaining={remaining} total={20_000} size={40} />}
+      </div>
+      {q ? (
+        <>
+          {(q.q === 'cards' || q.q === 'seats') && (
+            <p className="fp-choose__hint">
+              {t('fogport.choose.hint', { min: q.pickMin, max: q.pickMax })}
+              {q.q === 'cards' && `・${t(`fogport.zone.${q.zone}`)}`}
+            </p>
+          )}
+          <div className={`fp-choose__options${q.q === 'cards' ? ' is-cards' : ''}`}>
+            {q.options.map((opt) => {
+              const on = picked.includes(opt);
+              return q.q === 'cards' ? (
+                <div key={opt} className={`fp-choose__card${on ? ' is-on' : ''}`}>
+                  <CardFace token={String(opt)} ruleset={ruleset} locale={locale} size="sm" selected={on} onClick={() => toggle(opt)} />
+                </div>
+              ) : (
+                <button key={String(opt)} type="button" className={`uk-btn${on ? ' uk-btn--primary' : ''}`} onClick={() => toggle(opt)} aria-pressed={on}>
+                  {optionText(opt)}
+                </button>
+              );
+            })}
+          </div>
+          <div className="fp-choose__actions">
+            <span className="fp-choose__count">{t('fogport.choose.picked', { n: picked.length })}</span>
+            {doneCmd && (
+              <button type="button" className="uk-btn" disabled={busy} onClick={() => void submit(doneCmd)}>
+                {t('fogport.btn.done')}
+              </button>
+            )}
+            <button type="button" className="uk-btn uk-btn--primary" disabled={busy || !match} onClick={() => match && void submit(match)}>
+              {t('fogport.btn.confirm')}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="fp-choose__hint">{t('fogport.prompt.choose.wait')}</p>
+      )}
+      {error && (
+        <div className="fp-prompt__error" role="alert">
+          {error}
+        </div>
+      )}
     </div>
   );
 }
@@ -536,8 +701,16 @@ function PickPanel({
                 {picks
                   .filter((p) => p.character === id)
                   .map((p) => (
-                    <button key={String(p.faceUp)} type="button" className={`uk-btn${p.faceUp ? ' uk-btn--primary' : ''}`} disabled={busy} onClick={() => void submit(p)}>
-                      {picks.filter((x) => x.character === id).length > 1 ? t(p.faceUp ? 'fogport.pick.faceUp' : 'fogport.pick.faceDown') : t('fogport.btn.pick', { name: c.characters[id]?.name ?? id })}
+                    <button
+                      key={String(p.faceUp)}
+                      type="button"
+                      className={`uk-btn${p.faceUp ? ' uk-btn--primary' : ''}`}
+                      disabled={busy}
+                      onClick={() => void submit(p)}
+                    >
+                      {picks.filter((x) => x.character === id).length > 1
+                        ? t(p.faceUp ? 'fogport.pick.faceUp' : 'fogport.pick.faceDown')
+                        : t('fogport.btn.pick', { name: c.characters[id as keyof typeof c.characters]?.name ?? id })}
                     </button>
                   ))}
               </div>
@@ -553,4 +726,3 @@ function PickPanel({
     </div>
   );
 }
-

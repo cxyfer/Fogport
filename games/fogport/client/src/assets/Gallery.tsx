@@ -1,11 +1,13 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { CHARACTERS, CONTENT_TEXT, DECKS } from '@fogport/content';
-import type { RulesetKey } from '@fogport/content';
+import { CONTENT_TEXT, DECKS, RULESET_ACTIONS } from '@fogport/content';
+import type { ActionId, RulesetKey } from '@fogport/content';
 import type { Locale } from '@platform/ui-kit';
 import { CardBack, CardFace, IntelStrip } from './Card';
-import { ICON_NAMES, Icon } from './icons';
+import { ACTION_ICON_NAMES, ActionIcon, ICON_NAMES, Icon } from './icons';
 import { ClassMark, FactionMark } from './marks';
 import { FolderBack, Portrait } from './Portrait';
+import { LEGACY_PORTRAIT_IDS, NEW_PORTRAIT_ROSTER } from './portraitSpecs';
 import { Stamp } from './Stamp';
 import type { StampKind } from './Stamp';
 
@@ -29,12 +31,44 @@ function Cell(props: { label: string; children: ReactNode }) {
   );
 }
 
+/** 人物肖像的檢視範圍：新 25 位（c01–c25）、舊 21 位（h01–h21）或全部 */
+type PortraitView = 'new' | 'legacy' | 'all';
+
+/** 某規則組中某種功能牌的牌：取牌庫中前幾張（探口風與布告各張的身分動作表不同，多取幾張對照） */
+function actionTokens(rs: RulesetKey, action: ActionId): string[] {
+  const hasTable = action === 'probe' || action === 'notice';
+  return DECKS[rs]
+    .filter((c) => c.action === action)
+    .slice(0, hasTable ? 3 : 1)
+    .map((c) => c.token);
+}
+
 /** 全部資產一頁展示，用來截圖做色盲與對比檢查（A-06） */
 export function AssetGallery(props: { locale: Locale; ruleset?: RulesetKey }) {
   const { locale, ruleset } = props;
   const zh = locale === 'zh-TW';
   const t = CONTENT_TEXT[locale];
   const rulesets: RulesetKey[] = ruleset ? [ruleset] : ['brisk', 'classic'];
+  const [view, setView] = useState<PortraitView>('new');
+  // 功能牌區依規則組切換（輕快 15 種、經典 13 種）；沒有指定規則組時預設輕快
+  const [fnRuleset, setFnRuleset] = useState<RulesetKey>(ruleset ?? 'brisk');
+  const fnTokens = RULESET_ACTIONS[fnRuleset].flatMap((a) => actionTokens(fnRuleset, a).map((tk, i) => ({ a, tk, i })));
+
+  // 新 25 位用字面常數的名冊；舊 21 位的名字仍從 content 取，取不到就只顯示 id
+  const portraits: Array<{ id: string; label: string; title: string }> = [
+    ...(view === 'legacy' ? [] : NEW_PORTRAIT_ROSTER.map((r) => ({ id: r.id, label: `${r.id} ${r.name} ${r.title}`, title: `${r.name}，${r.title}` }))),
+    ...(view === 'new'
+      ? []
+      : LEGACY_PORTRAIT_IDS.map((id) => {
+          const name = (t.characters as Record<string, { name: string; title: string } | undefined>)[id];
+          return { id, label: `${id} ${name?.name ?? ''} ${name?.title ?? ''}`, title: name ? `${name.name}，${name.title}` : id };
+        })),
+  ];
+  const views: Array<[PortraitView, string]> = [
+    ['new', zh ? '新 25 位' : 'New 25'],
+    ['legacy', zh ? '舊 21 位' : 'Legacy 21'],
+    ['all', zh ? '全部' : 'All'],
+  ];
 
   return (
     <div className="fa-gallery">
@@ -59,25 +93,80 @@ export function AssetGallery(props: { locale: Locale; ruleset?: RulesetKey }) {
         ))}
       </Section>
 
-      <Section title={zh ? '人物肖像' : 'Portraits'}>
-        {CHARACTERS.map((c) => {
-          const name = t.characters[c.id];
-          return (
-            <Cell key={c.id} label={`${c.id} ${name?.name ?? ''} ${name?.title ?? ''}`}>
-              <Portrait id={c.id} size={128} title={name ? `${name.name}，${name.title}` : c.id} />
+      <section className="fa-gallery__section" data-portrait-section>
+        <h3 className="fa-gallery__title">
+          {zh ? '人物肖像' : 'Portraits'}
+          <span className="fa-gallery__filter" role="group" aria-label={zh ? '人物肖像範圍' : 'Portrait set'}>
+            {views.map(([v, label]) => (
+              <button key={v} type="button" data-portrait-filter={v} aria-pressed={view === v} onClick={() => setView(v)}>
+                {label}
+              </button>
+            ))}
+          </span>
+        </h3>
+        <div className="fa-gallery__grid">
+          {portraits.map((p) => (
+            <Cell key={p.id} label={p.label}>
+              <Portrait id={p.id} size={128} title={p.title} />
             </Cell>
-          );
-        })}
-        <Cell label="dimmed">
-          <Portrait id="h01" size={128} dimmed />
-        </Cell>
-        <Cell label="neutral">
-          <Portrait id="unknown" size={128} />
-        </Cell>
-        <Cell label="FolderBack">
-          <FolderBack size={128} />
-        </Cell>
+          ))}
+          <Cell label="dimmed">
+            <Portrait id="c01" size={128} dimmed />
+          </Cell>
+          <Cell label="neutral">
+            <Portrait id="unknown" size={128} />
+          </Cell>
+          <Cell label="FolderBack">
+            <FolderBack size={128} />
+          </Cell>
+        </div>
+      </section>
+
+      <Section title={zh ? '功能牌圖示（19 種，由大到小與紙面上）' : 'Function card icons (19; large, small, on paper)'}>
+        {ACTION_ICON_NAMES.map((a) => (
+          <Cell key={a} label={`${a} ${t.actions[a].name}`}>
+            <div className="fa-gallery__sizes" data-action-icon={a}>
+              <ActionIcon action={a} size={56} title={t.actions[a].name} />
+              <ActionIcon action={a} size={28} />
+              <ActionIcon action={a} size={18} />
+              <span className="fa-gallery__paper">
+                <ActionIcon action={a} size={28} />
+              </span>
+            </div>
+          </Cell>
+        ))}
       </Section>
+
+      <section className="fa-gallery__section" data-action-section>
+        <h3 className="fa-gallery__title">
+          {zh ? '功能牌' : 'Function cards'}
+          <span className="fa-gallery__filter" role="group" aria-label={zh ? '功能牌規則組' : 'Function card ruleset'}>
+            {(['brisk', 'classic'] as const).map((k) => (
+              <button key={k} type="button" data-action-filter={k} aria-pressed={fnRuleset === k} onClick={() => setFnRuleset(k)}>
+                {t.rulesets[k].name}（{RULESET_ACTIONS[k].length}）
+              </button>
+            ))}
+          </span>
+        </h3>
+        <div className="fa-gallery__grid">
+          {fnTokens.map(({ a, tk, i }) => (
+            <Cell key={tk} label={`${a}${i ? ` #${i + 1}` : ''} · ${tk}`}>
+              <CardFace token={tk} ruleset={fnRuleset} locale={locale} size="lg" />
+            </Cell>
+          ))}
+        </div>
+        <h4 className="fa-gallery__sub">{zh ? '中、小尺寸' : 'Medium and small'}</h4>
+        <div className="fa-gallery__grid">
+          {fnTokens.map(({ a, tk, i }) => (
+            <Cell key={tk} label={`${a}${i ? ` #${i + 1}` : ''}`}>
+              <div className="fa-gallery__pair">
+                <CardFace token={tk} ruleset={fnRuleset} locale={locale} size="md" />
+                <CardFace token={tk} ruleset={fnRuleset} locale={locale} size="sm" />
+              </div>
+            </Cell>
+          ))}
+        </div>
+      </section>
 
       {rulesets.map((rs) => {
         const tokens = DECKS[rs].slice(0, 24).map((c) => c.token);

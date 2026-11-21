@@ -26,7 +26,7 @@ export const fogportClient: GameClientModule<FView, FCmd, FEvent> = {
   formatStat(key, value, locale) {
     const c = CONTENT_TEXT[locale];
     if (key === 'faction') return c.factions[value as 'tide']?.name ?? String(value);
-    if (key === 'character') return c.characters[String(value)]?.name ?? String(value);
+    if (key === 'character') return c.characters[value as keyof typeof c.characters]?.name ?? String(value);
     return String(value);
   },
   summary(view, t) {

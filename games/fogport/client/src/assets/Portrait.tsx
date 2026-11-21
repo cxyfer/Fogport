@@ -1,172 +1,14 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
 import { rasterFor } from './manifest';
+import { BG, NEUTRAL_SPEC, PORTRAIT_SPECS } from './portraitSpecs';
+import type { Acc, Motif, Spec } from './portraitSpecs';
 
 /**
  * 人物肖像（ART §7）：參數化 SVG，viewBox 512×512。
  * 剪影＋雙色網點、3/4 側面（朝左）、左上單一光源、黃銅邊緣光。
  * 辨識度來自輪廓與道具；背景色調依人物而定，刻意避開陣營色相（青綠、琥珀、梅紫）。
  */
-
-type Hair = 'none' | 'short' | 'side' | 'slick' | 'bob' | 'bun' | 'bunLow' | 'wave' | 'curls';
-type Hat =
-  | 'none'
-  | 'fedora'
-  | 'tophat'
-  | 'cap'
-  | 'captain'
-  | 'customs'
-  | 'nurse'
-  | 'melon'
-  | 'boxcap'
-  | 'visor'
-  | 'beret'
-  | 'beanie'
-  | 'pillbox'
-  | 'headphones';
-type Torso = 'suit' | 'vest' | 'uniform' | 'coat' | 'dress' | 'apron' | 'roll' | 'open' | 'mandarin';
-type Glasses = 'none' | 'round' | 'square' | 'cat';
-type Facial = 'none' | 'mustache' | 'beard';
-type Acc =
-  | 'pipe'
-  | 'holder'
-  | 'earring'
-  | 'flower'
-  | 'bowtie'
-  | 'tie'
-  | 'mic'
-  | 'pencil'
-  | 'medal'
-  | 'tabs'
-  | 'epaulette'
-  | 'pearls'
-  | 'cord'
-  | 'strap'
-  | 'pressCard'
-  | 'cross';
-type BgKey = 'navy' | 'wine' | 'olive' | 'rust' | 'slate' | 'umber' | 'rose' | 'moss';
-
-interface Spec {
-  hair: Hair;
-  hat: Hat;
-  glasses: Glasses;
-  facial: Facial;
-  torso: Torso;
-  acc: Acc[];
-  /** 鼻長、下巴突出（1 為基準） */
-  nose: number;
-  chin: number;
-  /** 頭部縮放、傾斜（度）、位移 */
-  hs: number;
-  tilt: number;
-  dx: number;
-  dy: number;
-  /** 左、右肩寬與整體上下位移 */
-  sl: number;
-  sr: number;
-  sy: number;
-  /** 灰白頭髮與鬍鬚 */
-  grey: boolean;
-  /** 制服領子改用淺色（護士） */
-  collarLight: boolean;
-  /** 制服鈕釦欄數 */
-  buttons: 1 | 2;
-  bg: BgKey;
-  /** 放射紋條數、放射中心 y、是否畫扇形弧線 */
-  rays: number;
-  rc: number;
-  fan: boolean;
-}
-
-/** 背景色調：[深, 中, 亮]。只用酒紅、海軍藍、橄欖、鏽紅、石板藍、深褐、玫瑰灰、苔綠 */
-const BG: Record<BgKey, [string, string, string]> = {
-  navy: ['#14213d', '#26407a', '#5b7fc0'],
-  wine: ['#34121d', '#5c2236', '#a8566b'],
-  olive: ['#26290f', '#454d1b', '#8e9c42'],
-  rust: ['#37170f', '#63291a', '#b5583a'],
-  slate: ['#1c2836', '#34495e', '#7a9bb8'],
-  umber: ['#271b16', '#46342b', '#8a6b5a'],
-  rose: ['#2c2226', '#4d3d42', '#9b7f87'],
-  moss: ['#1b2916', '#31492a', '#76a05f'],
-};
-
-const DEFAULT_SPEC: Spec = {
-  hair: 'short',
-  hat: 'none',
-  glasses: 'none',
-  facial: 'none',
-  torso: 'suit',
-  acc: [],
-  nose: 1,
-  chin: 1,
-  hs: 1,
-  tilt: 0,
-  dx: 0,
-  dy: 0,
-  sl: 185,
-  sr: 165,
-  sy: 0,
-  grey: false,
-  collarLight: false,
-  buttons: 1,
-  bg: 'slate',
-  rays: 16,
-  rc: 380,
-  fan: true,
-};
-
-function S(p: Partial<Spec>): Spec {
-  return { ...DEFAULT_SPEC, ...p };
-}
-
-/** 21 位人物的參數表（職業對照 CONTENT_TEXT 的 characters） */
-const SPECS: Record<string, Spec> = {
-  // 電報員：耳機、側分短髮、領帶
-  h01: S({ hair: 'side', hat: 'headphones', torso: 'suit', acc: ['tie', 'cord'], tilt: -2, bg: 'navy', rays: 16, rc: 390 }),
-  // 碼頭工頭：鴨舌帽、寬肩、粗下巴、吊帶
-  h02: S({ hair: 'short', hat: 'cap', torso: 'open', nose: 1.15, chin: 1.18, hs: 1.07, sl: 205, sr: 190, bg: 'rust', rays: 12, rc: 400, fan: false }),
-  // 爵士歌手：鮑伯頭、耳環、禮服
-  h03: S({ hair: 'bob', torso: 'dress', acc: ['earring'], nose: 0.85, chin: 0.9, hs: 0.97, tilt: 4, sl: 170, sr: 150, bg: 'wine', rays: 20, rc: 360 }),
-  // 領事：高帽、灰白髮、八字鬍、勳章
-  h04: S({ hair: 'short', hat: 'tophat', facial: 'mustache', torso: 'suit', acc: ['medal', 'tie'], grey: true, nose: 1.1, hs: 1.02, bg: 'olive', rays: 14, rc: 380 }),
-  // 報社記者：軟呢帽、帽帶插記者證、鬆領帶
-  h05: S({ hat: 'fedora', torso: 'suit', acc: ['pressCard', 'tie'], tilt: -5, dx: 4, bg: 'umber', rays: 18, rc: 370 }),
-  // 護士：護士帽、低髮髻、淺色領
-  h06: S({ hair: 'bunLow', hat: 'nurse', torso: 'uniform', acc: ['cross'], collarLight: true, nose: 0.88, chin: 0.92, hs: 0.96, sl: 168, sr: 148, bg: 'rose', rays: 14, rc: 400 }),
-  // 當鋪老闆：圓眼鏡、背心
-  h07: S({ hair: 'short', glasses: 'round', torso: 'vest', acc: ['tie'], nose: 1.2, chin: 0.95, hs: 1.0, tilt: 3, bg: 'moss', rays: 12, rc: 370, fan: false }),
-  // 貨輪船長：船長帽、菸斗、八字鬍、雙排扣
-  h08: S({ hat: 'captain', facial: 'mustache', torso: 'uniform', acc: ['pipe'], buttons: 2, nose: 1.1, chin: 1.12, hs: 1.05, sl: 200, sr: 182, bg: 'slate', rays: 16, rc: 395 }),
-  // 打字員：低髮髻、貓眼眼鏡、洋裝加領結
-  h09: S({ hair: 'bunLow', glasses: 'cat', torso: 'dress', acc: ['bowtie'], nose: 0.82, chin: 0.9, hs: 0.95, tilt: -3, sl: 165, sr: 145, bg: 'navy', rays: 22, rc: 350 }),
-  // 私家偵探：壓低的軟呢帽、立領風衣
-  h10: S({ hat: 'fedora', torso: 'coat', nose: 1.12, chin: 1.1, tilt: 6, dx: -4, sy: 4, bg: 'umber', rays: 24, rc: 420, fan: false }),
-  // 茶樓掌櫃：瓜皮帽、立領長衫
-  h11: S({ hat: 'melon', torso: 'mandarin', nose: 0.95, chin: 0.95, hs: 1.0, sl: 172, sr: 158, bg: 'wine', rays: 12, rc: 380 }),
-  // 海關官員：大盤帽、領章、肩章
-  h12: S({ hat: 'customs', torso: 'uniform', acc: ['tabs', 'epaulette'], nose: 1.05, chin: 1.08, hs: 1.04, sl: 196, sr: 176, bg: 'olive', rays: 18, rc: 360, fan: false }),
-  // 電影女星：波浪長髮、菸嘴、珍珠項鍊、耳環
-  h13: S({ hair: 'wave', torso: 'dress', acc: ['holder', 'pearls', 'earring'], nose: 0.84, chin: 0.88, hs: 0.97, tilt: 5, dx: 6, sl: 172, sr: 152, bg: 'rose', rays: 20, rc: 340 }),
-  // 人力車夫：平頂帽、捲袖襯衫
-  h14: S({ hair: 'short', hat: 'boxcap', torso: 'open', nose: 1.0, chin: 1.05, hs: 1.0, tilt: -3, sl: 190, sr: 175, bg: 'rust', rays: 14, rc: 410 }),
-  // 無線電技師：耳機加麥克風、方框眼鏡
-  h15: S({ hair: 'short', hat: 'headphones', glasses: 'square', torso: 'open', acc: ['mic', 'cord'], nose: 0.95, chin: 0.95, hs: 0.99, tilt: 4, bg: 'slate', rays: 24, rc: 370 }),
-  // 花店老闆娘：髮髻插花、圍裙
-  h16: S({ hair: 'bun', torso: 'apron', acc: ['flower'], nose: 0.9, chin: 1.0, hs: 1.02, tilt: -2, sl: 178, sr: 160, bg: 'moss', rays: 16, rc: 380 }),
-  // 鋼琴手：油頭、背心加領結
-  h17: S({ hair: 'slick', torso: 'vest', acc: ['bowtie'], nose: 1.0, chin: 1.0, hs: 1.0, tilt: -4, bg: 'navy', rays: 12, rc: 400, fan: false }),
-  // 銀行出納：遮光帽簷、領帶
-  h18: S({ hair: 'short', hat: 'visor', torso: 'suit', acc: ['tie'], nose: 0.95, chin: 0.92, hs: 0.98, sl: 175, sr: 158, bg: 'moss', rays: 20, rc: 360, fan: false }),
-  // 地圖繪師：貝雷帽、方框眼鏡、耳後鉛筆
-  h19: S({ hair: 'short', hat: 'beret', glasses: 'square', torso: 'coat', acc: ['pencil'], nose: 1.0, chin: 0.95, hs: 1.0, tilt: 5, bg: 'umber', rays: 16, rc: 350 }),
-  // 燈塔看守：毛線帽、灰白落腮鬍、高領毛衣
-  h20: S({ hair: 'short', hat: 'beanie', facial: 'beard', torso: 'roll', grey: true, nose: 1.2, chin: 1.0, hs: 1.08, sl: 205, sr: 190, bg: 'slate', rays: 14, rc: 420 }),
-  // 菸草女郎：小圓帽加羽飾、捲髮、托盤背帶
-  h21: S({ hair: 'curls', hat: 'pillbox', torso: 'dress', acc: ['strap', 'earring'], nose: 0.82, chin: 0.88, hs: 0.95, tilt: 3, sl: 168, sr: 150, bg: 'wine', rays: 18, rc: 340, fan: false }),
-};
-
-/** 未知 id：中性剪影 */
-const NEUTRAL = S({ hair: 'short', torso: 'suit', bg: 'slate', rays: 16, rc: 380 });
 
 /* ---------- 幾何工具 ---------- */
 
@@ -263,6 +105,25 @@ function hairShapes(s: Spec): Shape[] {
             [72, 48, 13],
           ] as Array<[number, number, number]>
         ).map(([cx, cy, r]) => f(circ(cx, cy, r))),
+      ];
+    case 'braid':
+      // 短髮加一條垂過肩頭的長辮，尾端綁紅繩
+      return [
+        f('M-52,-50 C-56,-92 -16,-112 22,-108 C68,-102 92,-58 80,-6 C72,-4 68,-30 62,-44 C46,-64 12,-68 -12,-64 C-30,-62 -44,-58 -52,-50 Z'),
+        ...Array.from({ length: 9 }, (_, i): Shape => {
+          const t = i / 8;
+          return f(circ(78 + 20 * t + (i % 2 ? 5 : -3), 4 + 160 * t, 15 - 4 * t));
+        }),
+        { d: circ(94, 172, 6), fill: 'var(--vermilion-400)' },
+      ];
+    case 'thin':
+      // 頭頂光禿，只剩耳後與腦後一圈稀疏的髮
+      return [f('M10,-96 C40,-98 70,-76 82,-30 C88,-6 84,14 74,20 C72,-20 62,-54 34,-72 C22,-80 14,-86 10,-96 Z')];
+    case 'finger':
+      // 鮑伯頭加指波紋
+      return [
+        f('M-58,-46 C-62,-100 -8,-118 30,-112 C82,-104 100,-50 92,20 L90,70 C70,82 44,80 26,70 C34,40 30,0 18,-26 C6,-44 -30,-46 -58,-46 Z'),
+        { d: 'M-42,-84 C-14,-104 28,-102 56,-82 M-50,-62 C-24,-82 10,-82 34,-66 M70,-60 C84,-30 74,0 84,30 M66,-6 C74,14 66,40 76,58', fill: 'none', stroke: 'var(--brass-300)', sw: 2.5, flat: true },
       ];
   }
 }
@@ -361,6 +222,103 @@ function hatShapes(s: Spec): Shape[] {
         line(ell(24, 8, 22, 30), 'var(--brass-500)', 3),
         line('M24,38 C34,84 46,116 22,176', 'var(--ink-600)', 4),
       ];
+    case 'band':
+      // 亮片頭帶加一根高聳的羽飾
+      return [
+        hat('M30,-72 C40,-112 36,-160 82,-206 C96,-150 84,-104 56,-64 Z', INK.hair),
+        line('M42,-72 C54,-116 56,-158 82,-200', 'var(--brass-300)', 2.5),
+        hat('M-58,-48 C-30,-74 44,-82 88,-48 L84,-36 C44,-64 -28,-58 -56,-34 Z', 'var(--brass-700)'),
+        line('M-50,-50 C-24,-68 40,-72 80,-48', 'var(--brass-300)', 2.5),
+        hat(circ(-8, -66, 9), 'var(--vermilion-400)'),
+      ];
+    case 'sidecap':
+      // 船形帽：前高後低、頂上一道帽縫與滾邊
+      return [
+        hat('M-64,-54 L-50,-104 C-26,-112 -8,-124 6,-142 C32,-128 70,-104 90,-56 C42,-48 -14,-46 -64,-54 Z'),
+        line('M6,-142 C4,-110 -8,-80 -20,-52', 'var(--ink-600)', 3),
+        line('M-62,-58 C-14,-52 42,-54 90,-60', 'var(--brass-700)', 2.5),
+        hat(circ(-42, -84, 8), 'var(--brass-500)'),
+      ];
+    case 'newsboy':
+      // 報童帽：蓬鬆的八片帽身加短帽簷
+      return [
+        hat('M-62,-54 C-82,-106 -22,-128 38,-124 C98,-118 114,-82 94,-48 C44,-56 -10,-54 -62,-54 Z'),
+        line('M38,-124 C28,-98 20,-76 18,-52 M-24,-118 C-30,-92 -34,-72 -34,-54 M82,-102 C72,-84 64,-68 62,-50', 'var(--ink-600)', 3),
+        hat(circ(38, -126, 6), 'var(--ink-700)'),
+        hat('M-62,-54 C-90,-54 -110,-46 -116,-34 C-92,-36 -70,-38 -54,-42 Z', INK.hair),
+      ];
+    case 'kerchief':
+      // 包頭巾：腦後打結、兩片巾尾，布面有圓點
+      return [
+        hat('M-56,-50 C-60,-98 -16,-116 24,-112 C72,-106 94,-62 86,-6 C74,-2 68,-30 62,-46 C46,-66 12,-70 -12,-66 C-30,-64 -46,-58 -56,-50 Z', 'var(--ink-700)'),
+        hat('M56,-100 L98,-134 L106,-102 Z', 'var(--ink-700)'),
+        hat('M56,-100 L90,-72 L102,-88 Z', 'var(--ink-700)'),
+        hat(circ(56, -100, 11), 'var(--ink-600)'),
+        line('M-48,-62 C-22,-84 20,-92 50,-86', 'var(--brass-300)', 2.5),
+        { ...line('M-30,-90 h0.1 M-8,-100 h0.1 M16,-98 h0.1 M-40,-74 h0.1 M-12,-80 h0.1 M12,-84 h0.1 M72,-62 h0.1', 'var(--paper-200)', 6), fill: 'none' },
+      ];
+    case 'bamboo':
+      // 斗笠：寬大的圓錐、放射編紋、繫在下巴的帽繩
+      return [
+        hat('M-126,-44 C-62,-72 -22,-150 8,-198 C40,-150 86,-72 142,-42 C82,-26 -52,-26 -126,-44 Z', 'var(--kraft-600)'),
+        line('M8,-198 L-74,-48 M8,-198 L-28,-40 M8,-198 L28,-38 M8,-198 L100,-46', 'var(--kraft-400)', 2.5),
+        line('M-96,-46 C-40,-36 30,-34 112,-44', 'var(--kraft-400)', 2.5),
+        line('M-64,-42 C-70,10 -52,56 -34,74', 'var(--ink-600)', 3),
+      ];
+    case 'bowler':
+      // 圓頂禮帽：半球帽身、窄帽簷兩側上捲
+      return [
+        hat('M-58,-58 C-64,-134 82,-138 84,-58 Z'),
+        line('M-30,-98 C-10,-108 30,-108 52,-96', 'var(--ink-600)', 4),
+        hat('M-60,-72 L84,-72 L84,-58 L-58,-58 Z', 'var(--brass-700)'),
+        hat('M-100,-50 C-60,-72 60,-72 108,-48 C70,-38 -56,-34 -100,-50 Z', INK.hair),
+      ];
+    case 'opera':
+      // 戲冠：小冠、兩根長翎與絨球
+      return [
+        line('M-14,-118 C-36,-176 -84,-200 -130,-196', 'var(--ink-600)', 6),
+        line('M36,-118 C58,-176 104,-198 148,-190', 'var(--ink-600)', 6),
+        line('M-122,-190 C-128,-162 -122,-142 -126,-124', 'var(--brass-300)', 2.5),
+        hat(circ(-132, -196, 11), 'var(--vermilion-400)'),
+        hat(circ(150, -190, 11), 'var(--brass-300)'),
+        hat('M-36,-84 L-44,-118 L-14,-108 L10,-134 L36,-108 L66,-118 L58,-84 Z'),
+        line('M-36,-84 L58,-84', 'var(--brass-300)', 3),
+        hat(circ(10, -104, 9), 'var(--vermilion-400)'),
+      ];
+    case 'cloche':
+      // 鐘形帽：緊貼頭型、帽簷壓到眉上，帽帶別一枚胸針
+      return [
+        hat('M-62,-28 C-72,-98 -22,-124 30,-120 C86,-114 98,-52 92,-18 C76,-44 20,-52 -22,-48 C-44,-44 -58,-34 -62,-28 Z'),
+        line('M-58,-44 C-20,-62 40,-64 90,-44', 'var(--brass-700)', 6),
+        hat(circ(-34, -58, 7), 'var(--brass-500)'),
+      ];
+    case 'postcap':
+      // 直筒制帽：平頂、寬帽帶、翼形徽章
+      return [
+        hat('M-56,-58 L-52,-124 C-20,-134 56,-134 86,-122 L92,-58 Z'),
+        hat('M-52,-124 C-20,-138 56,-138 86,-122 C60,-110 -22,-110 -52,-124 Z', 'var(--ink-700)'),
+        hat('M-56,-78 L92,-74 L92,-62 L-56,-66 Z', 'var(--brass-700)'),
+        hat('M-58,-60 C-88,-58 -106,-46 -110,-36 C-86,-40 -66,-42 -54,-46 Z', INK.hair),
+        hat(circ(-4, -98, 10), 'var(--brass-500)'),
+        line('M-22,-98 h-12 M14,-98 h12', 'var(--brass-300)', 3),
+      ];
+    case 'turban':
+      // 纏頭巾：層層斜纏、前端一顆寶石與翎羽
+      return [
+        hat('M-58,-46 C-72,-108 -14,-142 40,-138 C102,-132 112,-70 90,-38 C46,-54 -10,-50 -58,-46 Z', 'var(--ink-700)'),
+        line('M-52,-66 C-12,-92 44,-96 94,-66 M-56,-52 C-14,-76 44,-80 98,-54 M-30,-110 C0,-120 40,-116 70,-96', 'var(--brass-700)', 4),
+        line('M-28,-96 C-30,-120 -20,-140 -8,-158', 'var(--brass-300)', 3),
+        hat(circ(-28, -88, 9), 'var(--brass-500)'),
+      ];
+    case 'boater':
+      // 硬草帽：平頂圓筒、寬平帽簷、紅白帽帶
+      return [
+        hat('M-48,-60 L-46,-106 C-20,-114 50,-114 72,-106 L74,-60 Z', 'var(--kraft-600)'),
+        hat('M-46,-106 C-20,-118 50,-118 72,-106 C50,-98 -20,-98 -46,-106 Z', 'var(--kraft-400)'),
+        hat('M-48,-76 L74,-74 L74,-60 L-48,-62 Z', 'var(--vermilion-600)'),
+        line('M-48,-69 L74,-67', 'var(--paper-200)', 3),
+        hat('M-110,-54 C-60,-68 60,-70 114,-52 C70,-40 -60,-38 -110,-54 Z', 'var(--kraft-600)'),
+      ];
   }
 }
 
@@ -368,6 +326,14 @@ function facialShapes(s: Spec): Shape[] {
   const fill = s.grey ? 'var(--ink-400)' : INK.hair;
   const f = (d: string): Shape => ({ d, fill });
   if (s.facial === 'mustache') return [f('M-52,26 C-44,16 -22,20 -16,30 C-30,34 -42,38 -52,26 Z')];
+  // 翹鬍：八字鬍加上翹的鬍尖
+  if (s.facial === 'handlebar')
+    return [f('M-52,26 C-44,16 -22,20 -16,30 C-30,34 -42,38 -52,26 Z'), f('M-52,26 C-60,24 -66,16 -64,6 C-60,12 -54,14 -50,16 Z')];
+  if (s.facial === 'pencil') return [f('M-52,27 C-40,22 -24,24 -14,29 L-16,32 C-26,30 -40,29 -52,31 Z')];
+  if (s.facial === 'goatee') return [f('M-47,52 C-58,78 -44,98 -16,100 C-10,86 -18,64 -47,52 Z')];
+  // 鬍渣：下巴一圈較淡的陰影
+  if (s.facial === 'stubble')
+    return [{ d: 'M-47,38 C-40,70 -22,92 18,92 C46,88 60,72 60,60 C40,76 10,82 -14,76 C-30,68 -42,54 -47,38 Z', fill: 'var(--ink-600)' }];
   if (s.facial === 'beard')
     return [
       f('M-48,34 C-56,70 -46,96 -14,104 C20,108 48,90 58,56 C46,74 20,84 -4,80 C-26,72 -38,54 -48,34 Z'),
@@ -385,6 +351,10 @@ function propShapes(s: Spec): Shape[] {
   }
   if (s.acc.includes('holder')) {
     out.push({ d: 'M-50,40 L-110,14', fill: 'none', stroke: INK.hair, sw: 4, flat: true });
+  }
+  if (s.acc.includes('cigar')) {
+    out.push({ d: 'M-50,42 L-102,52', fill: 'none', stroke: 'var(--kraft-600)', sw: 8, flat: true });
+    out.push({ d: circ(-104, 52, 5), fill: 'var(--vermilion-400)', flat: true });
   }
   if (s.acc.includes('mic')) {
     out.push({ d: 'M16,28 C-8,76 -38,78 -50,56', fill: 'none', stroke: INK.hair, sw: 4, flat: true });
@@ -422,6 +392,60 @@ function headDetails(s: Spec): ReactNode {
           <path d="M-48,-14 C-46,-26 -18,-28 -12,-18 C-10,-2 -38,2 -48,-14 Z" {...lens} />
           <path d="M2,-18 C8,-26 26,-24 30,-16 C26,-2 6,-2 2,-18 Z" {...lens} />
           <path d="M-12,-18 L2,-18 M30,-16 L62,-8 M-48,-14 L-54,-22" stroke="var(--brass-300)" strokeWidth={3.5} />
+        </g>
+      ) : null}
+      {s.glasses === 'pince' ? (
+        <g fill="none" strokeLinecap="round">
+          <circle cx={-28} cy={-10} r={11} {...lens} />
+          <circle cx={10} cy={-12} r={10} {...lens} />
+          <path d="M-17,-13 Q-8,-20 0,-14" stroke="var(--brass-300)" strokeWidth={3} />
+          <path d="M18,-6 C40,0 44,36 26,54" stroke="var(--brass-300)" strokeWidth={2.5} />
+        </g>
+      ) : null}
+      {s.glasses === 'monocle' ? (
+        <g fill="none" strokeLinecap="round">
+          <circle cx={-30} cy={-10} r={17} {...lens} />
+          <path d="M-14,2 C2,40 8,90 -4,130" stroke="var(--brass-300)" strokeWidth={2.5} />
+        </g>
+      ) : null}
+      {s.glasses === 'dark' ? (
+        <g fill="none" strokeLinecap="round">
+          <circle cx={-30} cy={-10} r={15} fill="var(--brass-700)" fillOpacity={0.95} stroke="var(--brass-300)" strokeWidth={4} />
+          <circle cx={14} cy={-12} r={12} fill="var(--brass-700)" fillOpacity={0.95} stroke="var(--brass-300)" strokeWidth={4} />
+          <path d="M-15,-12 Q-8,-16 2,-13 M26,-12 L62,-6" stroke="var(--brass-300)" strokeWidth={3.5} />
+          <path d="M-40,-18 L-33,-23" stroke="var(--paper-100)" strokeWidth={2.5} />
+        </g>
+      ) : null}
+      {s.acc.includes('mask') ? (
+        <g>
+          <path
+            d="M-56,-26 C-40,-36 -14,-28 -2,-24 C10,-28 40,-36 64,-20 L58,2 C36,-8 14,-6 2,0 C-10,-6 -32,-6 -52,6 Z M-42,-12 a12,6 -8 1,0 24,-3 a12,6 -8 1,0 -24,3 Z M10,-14 a10,6 -8 1,0 20,-3 a10,6 -8 1,0 -20,3 Z"
+            fill="var(--ink-950)"
+            fillRule="evenodd"
+            stroke="var(--brass-300)"
+            strokeWidth={2}
+            strokeLinejoin="round"
+          />
+          <path d="M-38,-11 L-26,-13" stroke="var(--paper-200)" strokeOpacity={0.85} strokeWidth={3} strokeLinecap="round" />
+        </g>
+      ) : null}
+      {s.acc.includes('paint') ? (
+        <g fill="none" stroke="var(--vermilion-600)" strokeLinecap="round">
+          <path d="M-50,-26 C-34,-38 -8,-34 8,-18" strokeWidth={7} />
+          <path d="M-46,8 C-32,-2 -16,8 -12,22" strokeWidth={5} />
+          <path d="M-34,-50 L-28,-38" strokeWidth={5} />
+        </g>
+      ) : null}
+      {s.acc.includes('scar') ? (
+        <path d="M-24,10 L-4,52 M-24,20 l-7,2 M-19,30 l-7,2 M-14,40 l-7,2" fill="none" stroke="var(--paper-200)" strokeOpacity={0.85} strokeWidth={3} strokeLinecap="round" />
+      ) : null}
+      {s.acc.includes('cigar') ? (
+        <path d="M-108,44 C-118,26 -98,18 -110,0" fill="none" stroke="var(--paper-200)" strokeOpacity={0.45} strokeWidth={3} strokeLinecap="round" />
+      ) : null}
+      {s.acc.includes('brush') ? (
+        <g strokeLinecap="round">
+          <path d="M30,-40 L56,14" stroke="var(--brass-300)" strokeWidth={4} />
+          <path d="M52,6 L58,18" stroke="var(--vermilion-400)" strokeWidth={7} />
         </g>
       ) : null}
       {s.acc.includes('earring') && !hasPhones ? (
@@ -651,7 +675,418 @@ function torsoDetails(s: Spec): ReactNode {
         </>
       );
       break;
+    case 'tux':
+      // 燕尾禮服：硬襯衫前襟、緞面尖領、三顆襯衫釦
+      body = (
+        <>
+          <path d="M238,330 L286,330 L284,512 L240,512 Z" fill={paper} fillOpacity={0.95} />
+          {collarWings}
+          <path d="M218,334 L244,424 L214,474 L190,404 Z" fill="var(--ink-700)" stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M306,334 L280,424 L310,474 L334,404 Z" fill="var(--ink-700)" stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          {[380, 412, 444].map((y) => (
+            <circle key={y} cx={262} cy={y} r={4.5} fill={brass} />
+          ))}
+          {acc('bowtie') ? bowtie : null}
+        </>
+      );
+      break;
+    case 'tunic':
+      // 立領制服：兩個貼袋與一排銅釦
+      body = (
+        <>
+          <path d="M222,336 L224,300 L302,302 L304,338 Z" fill={INK.hair} stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M246,338 L262,352 L278,338" fill="none" stroke={paper} strokeWidth={3} strokeLinejoin="round" />
+          <path d="M262,352 V512" stroke="var(--ink-600)" strokeWidth={3} />
+          {[376, 410, 444, 478].map((y) => (
+            <circle key={y} cx={262} cy={y} r={5.5} fill={brass} />
+          ))}
+          <path d="M194,416 h48 v44 h-48 z M282,416 h48 v44 h-48 z" fill="none" stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M194,426 h48 M282,426 h48" stroke="var(--ink-600)" strokeWidth={3} />
+        </>
+      );
+      break;
+    case 'jacket':
+      // 工作夾克：寬翻領、拉鍊、斜口袋
+      body = (
+        <>
+          <path d="M240,334 L284,334 L280,396 L244,396 Z" fill={paper} fillOpacity={0.9} />
+          {collarWings}
+          <path d="M222,330 L194,368 L238,398 Z" fill={INK.hair} stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M302,330 L330,368 L286,398 Z" fill={INK.hair} stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M262,396 V512" stroke="var(--brass-700)" strokeWidth={4} strokeDasharray="4 5" />
+          <path d="M196,436 L240,446 M328,436 L284,446" stroke="var(--ink-600)" strokeWidth={5} strokeLinecap="round" />
+        </>
+      );
+      break;
+    case 'qipao':
+      // 旗袍：高立領、斜襟盤扣、胸前繡花
+      body = (
+        <>
+          <path d="M224,320 L224,350 Q262,366 300,350 L300,320 Z" fill={INK.hair} stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M262,360 C294,366 322,386 336,424" fill="none" stroke={paper} strokeOpacity={0.8} strokeWidth={3.5} strokeLinecap="round" />
+          {[
+            [286, 372],
+            [308, 388],
+            [326, 408],
+          ].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r={5} fill={brass} />
+          ))}
+          <g fill="none" stroke={brass} strokeWidth={2.5} strokeLinecap="round">
+            <circle cx={214} cy={420} r={9} />
+            <circle cx={214} cy={420} r={3.5} />
+            <path d="M200,440 C206,432 212,436 214,446 M226,440 C220,432 216,436 214,446" />
+          </g>
+        </>
+      );
+      break;
+    case 'overall':
+      // 吊帶工作裙：胸袋裡插著幾枚鉛字
+      body = (
+        <>
+          {collarWings}
+          <path d="M220,372 L304,372 L312,512 L212,512 Z" fill="var(--ink-700)" stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M232,336 L230,376 M294,336 L296,376" stroke="var(--ink-700)" strokeWidth={13} />
+          <rect x={223} y={366} width={14} height={14} rx={2} fill={brass} />
+          <rect x={287} y={366} width={14} height={14} rx={2} fill={brass} />
+          {Array.from({ length: 6 }, (_, i) => (
+            <rect key={i} x={242 + 7.5 * i} y={410} width={5} height={28} fill={paper} fillOpacity={0.9} />
+          ))}
+          <path d="M238,430 h48 v40 h-48 z" fill="var(--ink-700)" stroke={brass} strokeWidth={2.5} />
+        </>
+      );
+      break;
+    case 'labcoat':
+      // 藥房白袍：寬大的白色前襟，胸口一只口袋
+      body = (
+        <>
+          <path d="M240,332 L284,332 L262,372 Z" fill="var(--ink-800)" />
+          <path d="M222,330 L262,376 L262,512 L194,512 L188,404 Z" fill={paper} fillOpacity={0.93} />
+          <path d="M302,330 L262,376 L262,512 L330,512 L336,404 Z" fill={paper} fillOpacity={0.93} />
+          <path d="M262,376 V512 M222,330 L246,348 L262,376 M302,330 L278,348 L262,376" fill="none" stroke="var(--paper-400)" strokeWidth={3} strokeLinejoin="round" />
+          {[414, 450, 486].map((y) => (
+            <circle key={y} cx={252} cy={y} r={4} fill="var(--paper-400)" />
+          ))}
+          <path d="M288,424 h34 v40 h-34 z" fill="none" stroke="var(--paper-400)" strokeWidth={3} />
+        </>
+      );
+      break;
+    case 'raincape': {
+      // 稻草蓑衣：兩層鋸齒下擺與一排排草紋
+      const zig = (x0: number, x1: number, y: number, n: number, amp: number) =>
+        Array.from({ length: n + 1 }, (_, i) => `L${(x0 + ((x1 - x0) * i) / n).toFixed(1)},${y + (i % 2 ? amp : 0)}`).join(' ');
+      const straw: string[] = [];
+      for (let x = 96; x <= 428; x += 12) {
+        const d = Math.abs(x - 262);
+        straw.push(`M${x},${(345 + 0.0035 * d * d).toFixed(1)} L${x},464`);
+      }
+      body = (
+        <>
+          <path d="M84,456 H440 L452,512 H72 Z" fill="var(--kraft-600)" stroke="var(--ink-900)" strokeWidth={2.5} strokeLinejoin="round" />
+          <path d={`M92,436 C100,380 166,350 226,340 L298,340 C358,350 424,380 432,436 ${zig(432, 92, 470, 18, 16)} Z`} fill="var(--kraft-600)" stroke="var(--ink-900)" strokeWidth={2.5} strokeLinejoin="round" />
+          <path d={straw.join(' ')} stroke="var(--kraft-400)" strokeOpacity={0.7} strokeWidth={3} />
+          <path d="M226,340 C240,368 284,368 298,340" fill="none" stroke={brass} strokeWidth={4} strokeLinecap="round" />
+        </>
+      );
+      break;
+    }
+    case 'barber': {
+      // 理髮圍布：紅白直條紋，從頸下罩到兩肩
+      const top = (x: number) => (x < 222 ? 334 + (222 - x) * 0.94 : x > 302 ? 334 + (x - 302) * 0.94 : 334);
+      const stripes: string[] = [];
+      for (let x0 = 112; x0 < 412; x0 += 26) {
+        const x1 = Math.min(x0 + 13, 412);
+        stripes.push(`M${x0},${top(x0).toFixed(1)} L${x1},${top(x1).toFixed(1)} L${x1},512 L${x0},512 Z`);
+      }
+      body = (
+        <>
+          <path d="M222,334 L112,438 L112,512 L412,512 L412,438 L302,334 Z" fill={paper} fillOpacity={0.92} />
+          <path d={stripes.join(' ')} fill="var(--vermilion-600)" fillOpacity={0.88} />
+          <path d="M222,334 L112,438 L112,512 M302,334 L412,438 L412,512" fill="none" stroke={brass} strokeWidth={2.5} />
+          <path d="M222,332 Q262,356 302,332 L304,346 Q262,372 220,346 Z" fill="var(--ink-800)" stroke={brass} strokeWidth={2} strokeLinejoin="round" />
+        </>
+      );
+      break;
+    }
+    case 'smock':
+      // 畫師罩衫：外翻寬領、貼袋、沾滿顏料點
+      body = (
+        <>
+          <path d="M212,330 C226,368 298,368 312,330 L298,326 C284,352 240,352 226,326 Z" fill={paper} fillOpacity={0.9} />
+          <path d="M262,362 L248,384 M262,362 L276,384" stroke="var(--paper-400)" strokeWidth={3} strokeLinecap="round" />
+          <path d="M196,440 h50 v44 h-50 z" fill="none" stroke={brass} strokeWidth={2.5} />
+          {[
+            [214, 462, 'var(--vermilion-400)', 7],
+            [232, 450, 'var(--brass-300)', 5],
+            [182, 420, 'var(--brass-300)', 6],
+            [330, 470, 'var(--ok-500)', 6],
+            [352, 430, 'var(--paper-200)', 5],
+            [304, 488, 'var(--vermilion-400)', 5],
+          ].map(([x, y, c, r]) => (
+            <circle key={`${x}-${y}`} cx={x as number} cy={y as number} r={r as number} fill={c as string} />
+          ))}
+        </>
+      );
+      break;
+    case 'furcoat': {
+      // 皮草領大衣：兩圈蓬鬆的毛領罩住肩頸
+      const tufts = (rx: number, ry: number) =>
+        Array.from({ length: 13 }, (_, i) => {
+          const a = Math.PI * (0.08 + (0.84 * i) / 12);
+          return [262 - Math.cos(a) * rx, 340 + Math.sin(a) * ry] as const;
+        });
+      body = (
+        <>
+          <path d="M236,340 L262,436 L288,340" fill={INK.hair} />
+          <path d="M248,338 L276,338 L262,378 Z" fill={paper} fillOpacity={0.9} />
+          {tufts(118, 92).map(([x, y], i) => (
+            <circle key={`a${i}`} cx={x} cy={y} r={20} fill="var(--ink-700)" stroke={brass} strokeOpacity={0.7} strokeWidth={2} />
+          ))}
+          {tufts(88, 62).map(([x, y], i) => (
+            <circle key={`b${i}`} cx={x} cy={y} r={17} fill="var(--ink-800)" stroke={brass} strokeOpacity={0.6} strokeWidth={2} />
+          ))}
+        </>
+      );
+      break;
+    }
+    case 'frock':
+      // 殮房黑禮服：硬挺白領、黑領巾、細長翻領
+      body = (
+        <>
+          <path d="M238,334 L286,334 L276,412 L248,412 Z" fill={paper} fillOpacity={0.95} />
+          <path d="M226,330 L246,338 L238,356 L222,344 Z M298,330 L278,338 L286,356 L302,344 Z" fill={paper} />
+          <path d="M248,346 L276,346 L282,396 L262,412 L242,396 Z" fill="var(--ink-950)" stroke={brass} strokeWidth={2} strokeLinejoin="round" />
+          <path d="M224,334 L262,512 M300,334 L262,512" fill="none" stroke={brass} strokeWidth={3} strokeLinejoin="round" />
+        </>
+      );
+      break;
+    case 'cloud':
+      // 雲肩：四合如意的繡花披肩，下緣掛流蘇
+      body = (
+        <>
+          <path d="M154,380 C150,342 200,330 226,332 L298,332 C324,330 374,342 370,380 C372,424 330,442 262,458 C194,442 152,424 154,380 Z" fill="var(--ink-700)" stroke={brass} strokeWidth={3} strokeLinejoin="round" />
+          <path d="M172,384 C186,408 214,412 232,396 M292,396 C310,412 338,408 352,384 M226,430 C244,448 280,448 298,430 M226,332 Q262,372 298,332" fill="none" stroke="var(--brass-700)" strokeWidth={3} strokeLinecap="round" />
+          <path d="M164,426 V450 M262,462 V490 M360,426 V450" stroke="var(--vermilion-400)" strokeWidth={3} />
+          {[
+            [164, 454],
+            [262, 494],
+            [360, 454],
+          ].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r={6} fill="var(--vermilion-400)" />
+          ))}
+          {[
+            [196, 372],
+            [328, 372],
+            [262, 414],
+          ].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r={6} fill="none" stroke={brass} strokeWidth={2.5} />
+          ))}
+        </>
+      );
+      break;
+    case 'sash':
+      // 敞胸背心加紅色寬腰帶
+      body = (
+        <>
+          <path d="M226,330 L298,330 L336,430 L262,476 L188,430 Z" fill="var(--ink-800)" />
+          <path d="M214,330 L184,420 L196,512 L232,512 L240,440 Z M310,330 L340,420 L328,512 L292,512 L284,440 Z" fill={INK.hair} stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M92,470 H432 V512 H92 Z" fill="var(--vermilion-600)" />
+          <path d="M92,482 H432 M92,496 H432" stroke="var(--ink-900)" strokeOpacity={0.45} strokeWidth={3} />
+        </>
+      );
+      break;
   }
+
+  // 其他道具：畫在身體之上
+  const extras = (
+    <>
+      {acc('ribbons') ? (
+        <g>
+          {[
+            [290, 380, 'var(--vermilion-600)'],
+            [310, 380, 'var(--brass-500)'],
+            [330, 380, 'var(--ok-500)'],
+            [290, 392, 'var(--paper-200)'],
+            [310, 392, 'var(--vermilion-600)'],
+            [330, 392, 'var(--brass-500)'],
+          ].map(([x, y, c]) => (
+            <rect key={`${x}-${y}`} x={x as number} y={y as number} width={17} height={9} fill={c as string} />
+          ))}
+        </g>
+      ) : null}
+      {acc('sambrowne') ? (
+        <g>
+          <path d="M206,340 L318,484" stroke="var(--kraft-600)" strokeWidth={15} />
+          <path d="M200,344 L312,488 M212,336 L324,480" stroke={brass} strokeWidth={2} />
+          <rect x={252} y={400} width={20} height={16} rx={2} fill="none" stroke="var(--brass-300)" strokeWidth={3} transform="rotate(52 262 408)" />
+        </g>
+      ) : null}
+      {acc('whistle') ? (
+        <g>
+          <path d="M232,336 C216,380 230,424 252,442" fill="none" stroke={paper} strokeWidth={3} strokeLinecap="round" />
+          <rect x={246} y={438} width={24} height={12} rx={5} fill="var(--brass-300)" />
+          <circle cx={258} cy={444} r={3} fill="var(--ink-900)" />
+        </g>
+      ) : null}
+      {acc('camera') ? (
+        <g>
+          <path d="M232,336 L236,432 M292,336 L288,432" stroke="var(--ink-600)" strokeWidth={6} strokeLinecap="round" />
+          <rect x={216} y={430} width={92} height={58} rx={5} fill="var(--ink-700)" stroke={brass} strokeWidth={3} />
+          <path d="M216,436 q0,-6 6,-6 h80 q6,0 6,6 v8 h-92 z" fill="var(--brass-700)" />
+          <circle cx={262} cy={466} r={20} fill="var(--ink-950)" stroke="var(--brass-300)" strokeWidth={4} />
+          <circle cx={262} cy={466} r={10} fill="none" stroke="var(--brass-500)" strokeWidth={2.5} />
+          <path d="M254,458 L259,461" stroke="var(--paper-100)" strokeWidth={3} strokeLinecap="round" />
+          <ellipse cx={292} cy={424} rx={8} ry={6} fill="var(--paper-200)" />
+          <rect x={226} y={420} width={16} height={10} rx={2} fill="var(--ink-600)" />
+        </g>
+      ) : null}
+      {acc('abacus') ? (
+        <g>
+          <rect x={214} y={430} width={96} height={66} rx={3} fill="var(--ink-800)" stroke={brass} strokeWidth={3} />
+          <path d="M214,452 H310" stroke={brass} strokeWidth={2.5} />
+          {Array.from({ length: 7 }, (_, i) => {
+            const x = 228 + 13 * i;
+            const up = 1 + ((i * 5) % 2);
+            return (
+              <g key={i}>
+                <path d={`M${x},432 V494`} stroke="var(--ink-600)" strokeWidth={2} />
+                {Array.from({ length: up }, (_, j) => (
+                  <ellipse key={`u${j}`} cx={x} cy={445 - 8 * j} rx={5.5} ry={3.6} fill="var(--brass-300)" />
+                ))}
+                {Array.from({ length: 4 - (i % 2) }, (_, j) => (
+                  <ellipse key={`d${j}`} cx={x} cy={460 + 9 * j + (i % 2) * 8} rx={5.5} ry={3.6} fill="var(--brass-300)" />
+                ))}
+              </g>
+            );
+          })}
+        </g>
+      ) : null}
+      {acc('cards') ? (
+        <g>
+          {[-22, 0, 22].map((a) => (
+            <g key={a} transform={`rotate(${a} 334 504)`}>
+              <rect x={316} y={446} width={36} height={56} rx={3} fill="var(--paper-100)" stroke="var(--ink-600)" strokeWidth={2} />
+              <path d="M334,462 l7,9 l-7,9 l-7,-9 Z" fill="var(--vermilion-600)" />
+            </g>
+          ))}
+        </g>
+      ) : null}
+      {acc('vial') ? (
+        <g>
+          <path d="M296,404 h14 v6 l5,8 v20 h-24 v-20 l5,-8 Z" fill="var(--brass-700)" stroke="var(--brass-300)" strokeWidth={2.5} strokeLinejoin="round" />
+          <rect x={298} y={396} width={10} height={9} rx={2} fill="var(--paper-400)" />
+        </g>
+      ) : null}
+      {acc('scent') ? (
+        <g>
+          <path d="M240,338 L262,414 L284,338" fill="none" stroke={brass} strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M251,426 h22 v24 q0,6 -6,6 h-10 q-6,0 -6,-6 Z" fill="var(--brass-700)" stroke="var(--brass-300)" strokeWidth={2.5} strokeLinejoin="round" />
+          <rect x={256} y={414} width={12} height={12} rx={2} fill="var(--brass-300)" />
+          <circle cx={280} cy={422} r={7} fill="var(--vermilion-400)" />
+          <path d="M268,420 h6" stroke="var(--brass-300)" strokeWidth={2.5} />
+        </g>
+      ) : null}
+      {acc('scissors') ? (
+        <g fill="none" strokeLinecap="round">
+          <path d="M318,388 L342,452 M342,388 L318,452" stroke="var(--ink-800)" strokeWidth={5} />
+          <circle cx={342} cy={460} r={8} stroke="var(--ink-800)" strokeWidth={4} />
+          <circle cx={318} cy={460} r={8} stroke="var(--ink-800)" strokeWidth={4} />
+          <circle cx={330} cy={420} r={3.5} fill="var(--brass-500)" stroke="none" />
+        </g>
+      ) : null}
+      {acc('watch') ? (
+        <g>
+          <path d="M230,416 C236,438 262,446 284,430" fill="none" stroke="var(--brass-300)" strokeWidth={3} />
+          <circle cx={286} cy={430} r={10} fill="var(--brass-500)" stroke="var(--brass-300)" strokeWidth={2.5} />
+          <path d="M286,424 V430 L291,432" fill="none" stroke="var(--ink-900)" strokeWidth={2} strokeLinecap="round" />
+        </g>
+      ) : null}
+      {acc('envelope') ? (
+        <g>
+          <rect x={228} y={308} width={24} height={16} rx={1.5} fill="var(--paper-100)" />
+          <path d="M228,308 L240,318 L252,308" fill="none" stroke="var(--ink-800)" strokeWidth={2} />
+        </g>
+      ) : null}
+      {acc('palette') ? (
+        <g>
+          <path d="M300,424 C340,396 392,410 394,448 C396,488 344,500 318,482 C300,468 332,458 320,446 C308,438 298,432 300,424 Z" fill="var(--kraft-400)" stroke="var(--kraft-600)" strokeWidth={3} strokeLinejoin="round" />
+          <circle cx={368} cy={468} r={6} fill="var(--ink-900)" />
+          {[
+            [336, 420, 'var(--vermilion-400)'],
+            [358, 424, 'var(--brass-300)'],
+            [378, 438, 'var(--ok-500)'],
+            [380, 458, 'var(--paper-100)'],
+          ].map(([x, y, c]) => (
+            <circle key={`${x}-${y}`} cx={x as number} cy={y as number} r={8} fill={c as string} />
+          ))}
+        </g>
+      ) : null}
+      {acc('towel') ? (
+        <g>
+          <path d="M210,340 C238,370 286,370 314,340" fill="none" stroke="var(--paper-100)" strokeWidth={16} strokeLinecap="round" />
+          <path d="M206,346 C194,396 200,446 190,494 L228,498 C234,446 232,402 246,354 Z" fill="var(--paper-100)" stroke="var(--paper-400)" strokeWidth={2} strokeLinejoin="round" />
+          <path d="M192,470 L230,474 M190,484 L229,488" stroke="var(--vermilion-600)" strokeWidth={4} />
+        </g>
+      ) : null}
+      {acc('gem') ? (
+        <g>
+          <path d="M232,338 C240,382 284,382 292,338" fill="none" stroke="var(--paper-400)" strokeWidth={2.5} />
+          <path d="M262,376 L277,391 L262,412 L247,391 Z" fill="var(--paper-50)" stroke="var(--brass-300)" strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M247,391 H277 M262,376 L255,391 L262,412 M262,376 L269,391 L262,412" fill="none" stroke="var(--paper-400)" strokeWidth={1.5} />
+        </g>
+      ) : null}
+      {acc('lily') ? (
+        <g>
+          <path d="M230,430 L236,462" stroke="var(--ok-500)" strokeWidth={3.5} strokeLinecap="round" />
+          {[0, 72, 144, 216, 288].map((a) => (
+            <ellipse key={a} cx={228 + 9 * Math.cos((a * Math.PI) / 180)} cy={424 + 9 * Math.sin((a * Math.PI) / 180)} rx={7} ry={4.5} fill="var(--paper-50)" transform={`rotate(${a} ${228 + 9 * Math.cos((a * Math.PI) / 180)} ${424 + 9 * Math.sin((a * Math.PI) / 180)})`} />
+          ))}
+          <circle cx={228} cy={424} r={3.5} fill="var(--brass-300)" />
+        </g>
+      ) : null}
+      {acc('snake') ? (
+        <g>
+          <path d="M176,372 C150,420 238,438 262,396 C282,360 338,372 346,336 C350,316 332,302 320,308" fill="none" stroke="var(--brass-700)" strokeWidth={17} strokeLinecap="round" />
+          <path d="M176,372 C150,420 238,438 262,396 C282,360 338,372 346,336 C350,316 332,302 320,308" fill="none" stroke="var(--brass-300)" strokeWidth={4} strokeLinecap="round" strokeDasharray="1 16" />
+          <ellipse cx={314} cy={306} rx={15} ry={10} transform="rotate(-28 314 306)" fill="var(--brass-700)" />
+          <circle cx={310} cy={302} r={2.6} fill="var(--paper-50)" />
+          <path d="M300,308 l-18,-2 m10,0 l-8,-8 m8,8 l-8,8" fill="none" stroke="var(--vermilion-400)" strokeWidth={2.5} strokeLinecap="round" />
+        </g>
+      ) : null}
+      {acc('dove') ? (
+        <g fill="var(--paper-100)" stroke="var(--paper-400)" strokeWidth={1.5} strokeLinejoin="round">
+          <ellipse cx={356} cy={334} rx={26} ry={15} transform="rotate(-8 356 334)" />
+          <circle cx={332} cy={318} r={10} />
+          <path d="M376,336 L410,350 L382,350 Z" />
+          <path d="M346,334 C358,320 376,324 384,334 C370,342 356,342 346,334 Z" fill="var(--paper-200)" />
+          <path d="M323,318 L312,321 L323,324 Z" fill="var(--vermilion-400)" stroke="none" />
+          <circle cx={330} cy={316} r={2} fill="var(--ink-900)" stroke="none" />
+        </g>
+      ) : null}
+      {acc('stole') ? (
+        <g fill="var(--paper-200)" stroke="var(--paper-400)" strokeWidth={1.5}>
+          <path d="M96,428 C112,384 172,348 226,336 L298,336 C352,348 412,384 428,428 C384,402 340,392 320,400 L324,490 L294,490 L290,410 L234,410 L230,490 L200,490 L204,400 C184,392 140,402 96,428 Z" />
+          {(() => {
+            // 沿肩線與前襟垂片排出一圈大小不一的毛簇，邊緣呈蓬鬆的波浪
+            const pts: Array<[number, number, number]> = [];
+            for (let i = 0; i <= 13; i++) {
+              const t = i / 13;
+              const x = 92 + 136 * t;
+              const y = 430 - 96 * Math.pow(t, 0.8);
+              const r = 9 + 3 * Math.sin(i * 2.1);
+              pts.push([x, y, r], [524 - x, y, r]);
+            }
+            for (let i = 0; i <= 7; i++) {
+              const y = 404 + 12 * i;
+              const r = 8 + 2.5 * Math.sin(i * 1.7);
+              pts.push([203, y, r], [321, y, r]);
+            }
+            pts.push([215, 492, 9], [309, 492, 9], [243, 408, 8], [281, 408, 8]);
+            return pts.map(([x, y, r], i) => <circle key={i} cx={x} cy={y} r={r} />);
+          })()}
+        </g>
+      ) : null}
+    </>
+  );
 
   // 電報員、技師的耳機線沿胸前垂下
   return (
@@ -660,6 +1095,7 @@ function torsoDetails(s: Spec): ReactNode {
       {s.torso !== 'open' && acc('cord') ? (
         <path d="M222,340 C226,384 214,430 232,480" fill="none" stroke="var(--ink-600)" strokeWidth={4} strokeLinecap="round" />
       ) : null}
+      {extras}
     </>
   );
 }
@@ -683,6 +1119,44 @@ const FRAME_INNER = 'M44,22 H468 L490,44 V468 L468,490 H44 L22,468 V44 Z';
 
 /** 角落的階梯式 Deco 裝飾 */
 const CORNERS = 'M34,34 h22 M34,34 v22 M42,42 h12 M42,42 v12 M478,34 h-22 M478,34 v22 M470,42 h-12 M470,42 v12 M34,478 h22 M34,478 v-22 M42,470 h12 M42,470 v-12 M478,478 h-22 M478,478 v-22 M470,470 h-12 M470,470 v-12';
+
+/** 背景的額外 Deco 圖樣（疊在放射紋上，線色取背景亮色） */
+function motifLayer(m: Motif, glow: string): ReactNode {
+  const props = { fill: 'none', stroke: glow, strokeOpacity: 0.32, strokeWidth: 2.5, strokeLinecap: 'round' } as const;
+  switch (m) {
+    case 'none':
+      return null;
+    case 'chevron': {
+      let d = '';
+      for (let y = 20; y <= 330; y += 34) d += `M0,${y} L256,${y + 72} L512,${y}`;
+      return <path d={d} {...props} />;
+    }
+    case 'lattice': {
+      let d = '';
+      for (let k = -512; k <= 1024; k += 56) d += `M${k},0 L${k + 512},512 M${k},512 L${k + 512},0`;
+      return <path d={d} {...props} strokeWidth={2} />;
+    }
+    case 'pin': {
+      let d = '';
+      for (let x = 14; x < 512; x += 26) d += `M${x},0 V512`;
+      return <path d={d} {...props} strokeWidth={3} />;
+    }
+    case 'steps': {
+      // 三層階梯拱門
+      return (
+        <g {...props}>
+          {[
+            [34, 70, 96],
+            [76, 112, 74],
+            [118, 154, 52],
+          ].map(([a, top, r]) => (
+            <path key={a} d={`M${a},512 V${top! + r!} A${r},${r} 0 0 1 ${a! + r!},${top} H${512 - a! - r!} A${r},${r} 0 0 1 ${512 - a!},${top! + r!} V512`} />
+          ))}
+        </g>
+      );
+    }
+  }
+}
 
 function renderShapes(shapes: Shape[], mode: 'base' | 'rim' | 'lit', litFill: string): ReactNode {
   return shapes.map((sh, i) => {
@@ -728,13 +1202,19 @@ export function Portrait(props: { id: string; size?: number; title?: string; dim
     return <img className={cls} src={raster} width={size} height={size} alt={title ?? ''} draggable={false} />;
   }
 
-  const spec = SPECS[id] ?? NEUTRAL;
+  const spec = PORTRAIT_SPECS[id] ?? NEUTRAL_SPEC;
   const [bgDeep, bgMid, bgGlow] = BG[spec.bg];
   const u = (n: string) => `${uid}-${n}`;
   const ref = (n: string) => `url(#${u(n)})`;
 
   // 身體各層（絕對座標）與頭部各層（原點在頭部中心）
   const bodyShapes: Shape[] = [
+    ...(spec.acc.includes('cape')
+      ? [
+          // 魔術師的立領披風：兩側高高豎起、向外張開，紅色內裡
+          { d: 'M186,258 L236,336 L170,350 C116,372 60,440 20,512 L504,512 C464,440 408,372 354,350 L292,336 L338,258 L300,316 L262,342 L224,316 Z', fill: 'var(--vermilion-600)' },
+        ]
+      : []),
     { d: torsoD(spec.sl, spec.sr), fill: INK.body },
     { d: NECK_D, fill: INK.head },
   ];
@@ -824,6 +1304,7 @@ export function Portrait(props: { id: string; size?: number; title?: string; dim
             <circle cx={256} cy={spec.rc - 140} r={230} />
           </g>
         ) : null}
+        {motifLayer(spec.motif, bgGlow)}
         <rect width={512} height={512} fill={ref('bgdots')} mask={ref('fademask')} />
         <rect width={512} height={512} fill={ref('blinds')} mask={ref('sidemask')} />
 

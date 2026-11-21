@@ -1,4 +1,4 @@
-import type { GameModule, SeatId } from '../types';
+import type { GameModule, SeatId, SeatInit } from '../types';
 
 export interface LoggedCommand<C> {
   seat: SeatId;
@@ -10,12 +10,14 @@ export interface MatchSpec<S> {
   options?: unknown;
   seatCount: number;
   seed: Uint8Array;
+  /** 選用：開局時的座位快照（長度須等於 seatCount）；省略時不傳給 setup */
+  seats?: SeatInit[];
   /** 選用：開局後調整 state（例如指定牌序），只用於 fixture */
   prepare?: (s: S) => S;
 }
 
 export function setupMatch<S, C, V, E>(m: GameModule<S, C, V, E>, spec: MatchSpec<S>): S {
-  const s0 = m.setup(spec.rulesetId, spec.options ?? {}, spec.seatCount, spec.seed);
+  const s0 = m.setup(spec.rulesetId, spec.options ?? {}, spec.seatCount, spec.seed, spec.seats);
   return spec.prepare ? spec.prepare(s0) : s0;
 }
 

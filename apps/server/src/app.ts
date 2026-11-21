@@ -39,7 +39,7 @@ import {
   type PasswordHasher,
   type UserRow,
 } from '@platform/core';
-import { createRoomBody, credentialsBody, id as idSchema, reportBody, type PublicConfig, type ServerMsg } from '@platform/protocol';
+import { createRoomBody, credentialsBody, id as idSchema, patchMeBody, reportBody, type PublicConfig, type ServerMsg } from '@platform/protocol';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { sql } from 'kysely';
@@ -340,10 +340,14 @@ export async function createFogportServer(opts: ServerOptions): Promise<FogportS
 
   app.get('/api/me', async (c) => c.json(await identity.me(need(c))));
 
+  /** 修改暱稱與（或）性別；`gender: null` 清除。訪客一樣可以設定（P-ID-11） */
   app.patch('/api/me', async (c) => {
     const u = need(c);
-    const { name } = await body(c, z.strictObject({ name: z.string().max(64) }));
-    const row = await identity.rename(u.id, name);
+    const { name, gender } = await body(c, patchMeBody);
+    let row = u;
+    // 暱稱驗證失敗會拋錯，此時性別也不會被改
+    if (name !== undefined) row = await identity.rename(u.id, name);
+    if (gender !== undefined) row = await identity.setGender(u.id, gender);
     hub.updateUser(publicUser(row));
     return c.json(await identity.me(row));
   });

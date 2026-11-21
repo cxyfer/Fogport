@@ -2,20 +2,32 @@ import { fogport } from '@fogport/rules';
 import { rngFromInt, seatViewer } from '@platform/game-sdk';
 import { seedBytes } from '@platform/game-sdk/testing';
 import { describe, expect, it } from 'vitest';
-import { orgPickScore } from './eval';
-import { normal } from './index';
+import { drifterPickScore, orgPickScore, orgWantsFaceUp } from './eval';
+import { normal } from './normal';
+
+const decide = (s: ReturnType<typeof fogport.setup>, seat: number, seed = 1) => {
+  const v = fogport.view(s, seatViewer(seat));
+  return normal.decide({ view: v, seat, legal: fogport.legal(v, seat), budgetMs: 0, rng: rngFromInt(seed) });
+};
 
 describe('選角評分', () => {
-  it('依技能價值評分，不再隨機：輕快選抽牌類並依技能決定蓋或開', () => {
+  it('組織成員依技能價值選角，蓋或開符合技能需求', () => {
     const s = fogport.setup('fogport/brisk@1', {}, 5, seedBytes(3));
     s.players[0]!.identity = { token: 'i0', faction: 'tide' };
-    s.players[0]!.options = ['h15', 'h02', 'h09']; // broadcast／giveDraw（翻開才能用）／discardVoid
+    s.players[0]!.options = ['c18', 'c02', 'c03'];
     const v = fogport.view(s, seatViewer(0));
+    const legal = fogport.legal(v, 0);
+    const picks = legal.filter((c) => c.t === 'pick');
+    expect(picks.length).toBeGreaterThan(0);
     for (let seed = 1; seed <= 6; seed++) {
-      const cmd = normal.decide({ view: v, seat: 0, legal: fogport.legal(v, 0), budgetMs: 0, rng: rngFromInt(seed) });
-      expect(cmd).toEqual({ t: 'pick', character: 'h02', faceUp: true });
+      const cmd = decide(s, 0, seed);
+      expect(cmd.t).toBe('pick');
+      if (cmd.t === 'pick') {
+        expect(cmd.faceUp).toBe(orgWantsFaceUp(cmd.character, 'brisk'));
+        expect(drifterPickScore(v, cmd.character)).toBeGreaterThan(0);
+      }
     }
-    expect(orgPickScore('h02')).toBeGreaterThan(orgPickScore('h15'));
+    expect(orgPickScore('c02', 'brisk')).toBeGreaterThan(orgPickScore('c07', 'brisk'));
   });
 
   it('只看自己的候選：他人的候選與身分換掉，view 與選角都不變', () => {
@@ -33,12 +45,13 @@ describe('選角評分', () => {
     );
   });
 
-  it('游離者選角不再高估經典 open3：與 mixed 同場時選 mixed', () => {
+  it('游離者選角看自己的任務：情報類任務優先於手牌 10 張', () => {
     const s = fogport.setup('fogport/classic@1', {}, 6, seedBytes(2));
     s.players[0]!.identity = { token: 'i0', faction: 'drifter' };
-    s.players[0]!.options = ['h01', 'h03']; // open3／mixed
+    s.players[0]!.options = ['c18', 'c02'];
     const v = fogport.view(s, seatViewer(0));
-    const cmd = normal.decide({ view: v, seat: 0, legal: fogport.legal(v, 0), budgetMs: 0, rng: rngFromInt(4) });
-    expect(cmd).toMatchObject({ t: 'pick', character: 'h03' });
+    const cmd = decide(s, 0, 4);
+    expect(cmd).toMatchObject({ t: 'pick', character: 'c02' });
+    expect(drifterPickScore(v, 'c02')).toBeGreaterThan(drifterPickScore(v, 'c18'));
   });
 });

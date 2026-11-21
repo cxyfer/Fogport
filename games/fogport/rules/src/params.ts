@@ -29,8 +29,10 @@ export interface RulesetParams {
   characterHidden: 'choose' | 'fixed';
   /** 經典有限定技 */
   limitedSkills: boolean;
-  /** 經典有「抵達」回應點 */
-  arrivalWindow: boolean;
+  /** 抵達時機：all＝全員窗口（經典）；candidate＝併進候選者的接收決策（輕快） */
+  arrivalWindow: 'all' | 'candidate';
+  /** 進入傳遞階段、選牌之前的回應點（K1，輕快：委託） */
+  preXmitPoint: boolean;
   /** 出局者的情報區是否棄掉 */
   elimDiscardArea: boolean;
   /** 安全上限：超過這麼多回合判和局（D-RULE-09） */
@@ -58,7 +60,8 @@ export const PARAMS: Record<RulesetKey, RulesetParams> = {
     markers: true,
     characterHidden: 'choose',
     limitedSkills: false,
-    arrivalWindow: false,
+    arrivalWindow: 'candidate',
+    preXmitPoint: true,
     elimDiscardArea: false,
     turnCap: 150,
     mainActionCap: 8,
@@ -81,7 +84,8 @@ export const PARAMS: Record<RulesetKey, RulesetParams> = {
     markers: false,
     characterHidden: 'fixed',
     limitedSkills: true,
-    arrivalWindow: true,
+    arrivalWindow: 'all',
+    preXmitPoint: false,
     elimDiscardArea: true,
     turnCap: 150,
     mainActionCap: 8,

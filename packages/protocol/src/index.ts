@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GENDERS, type Gender } from './gender';
 
 /**
  * 平台 wire 協定（SPEC §6、docs/platform/API.md）。
@@ -13,6 +14,8 @@ export const LOCALES = ['zh-TW', 'en'] as const;
 export const id = z.string().min(1).max(64);
 export const seat = z.number().int().min(0).max(15);
 export const botLevel = z.enum(BOT_LEVELS);
+export const gender = z.enum(GENDERS);
+export { GENDERS, type Gender };
 
 export const roomSettings = z.strictObject({
   gameId: z.string().min(1).max(32),
@@ -210,6 +213,14 @@ export const nickname = z
   .max(16)
   .regex(/^[\p{L}\p{N}_\- ·]+$/u);
 
+/**
+ * 修改個人資料：暱稱與性別至少給一個；`gender: null` 表示清除（P-ID-11）。
+ * 沒給的欄位維持原值。
+ */
+export const patchMeBody = z
+  .strictObject({ name: z.string().max(64).optional(), gender: gender.nullable().optional() })
+  .refine((b) => b.name !== undefined || b.gender !== undefined);
+
 export const credentialsBody = z.strictObject({
   email: z.email().max(254),
   password: z.string().min(8).max(128),
@@ -238,7 +249,13 @@ export interface PublicConfig {
 }
 
 export interface MeResponse {
-  user: UserPublic & { role: 'user' | 'admin'; emailVerified: boolean; credentials: Array<'password' | 'google' | 'discord'> };
+  user: UserPublic & {
+    role: 'user' | 'admin';
+    emailVerified: boolean;
+    credentials: Array<'password' | 'google' | 'discord'>;
+    /** 只有本人看得到；不出現在 UserPublic、公開個人頁、排行榜與房間座位（P-ID-11） */
+    gender: Gender | null;
+  };
 }
 
 export interface LeaderboardRow {
@@ -279,6 +296,11 @@ export interface ReplayResponse {
   /** base64，只在對局結束後提供（P-REC-02） */
   seed: string;
   seats: MatchSeatPublic[];
+  /**
+   * 開局時的座位快照，重算時傳給 `GameModule.setup` 的第 5 個參數（P-REC-06）。
+   * 刻意與 `seats` 分開：公開座位資訊不含性別，由遊戲自己決定怎麼公開。
+   */
+  seatInit: Array<{ gender: Gender | null }>;
   commands: Array<{ version: number; seat: number; source: string; payload: unknown; at: number }>;
   outcome: unknown | null;
   status: string;

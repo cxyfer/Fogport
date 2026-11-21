@@ -1,30 +1,31 @@
 import {
-  activeSkill,
   cardDef,
   characterDef,
-  passiveSkill,
   skillDef,
-  type ActiveSkill,
-  type Dir,
+  type ActionId,
   type IntelClass,
+  type Mode,
+  type SkillDef,
 } from '@fogport/content';
-import { counts, type FCmd, type FView, type StackItem } from '@fogport/rules';
-import type { BotInput, BotPolicy, SeatId } from '@platform/game-sdk';
+import { counts, type FCmd, type FView, type Question, type StackItem } from '@fogport/rules';
+import type { BotInput, SeatId } from '@platform/game-sdk';
 import { beliefs, classesOf, myFaction, teammate, type Belief } from './belief';
-import { expectedMates, handDrainGain } from './threat';
 import {
   acceptProb,
   drifterPickScore,
+  enemyness,
   expectedGainUnknown,
   gainOf,
-  hasPassive,
   keepScore,
-  missionOf,
   nextAlive,
   orgPickScore,
   orgWantsFaceUp,
   removalGainOf,
+  skillBaseValue,
+  stackItemValue,
 } from './eval';
+import { missionOfSeat } from './mission';
+import { eliminationLoss } from './threat';
 
 interface Ctx {
   v: FView;
@@ -32,190 +33,53 @@ interface Ctx {
   b: Belief[];
 }
 
-const effectOf = (c: FCmd): string | null =>
-  c.t === 'play' ? cardDef(c.card).action : c.t === 'skill' ? (skillDef(c.skill) as ActiveSkill).effect : null;
+type Play = Extract<FCmd, { t: 'play' }>;
+type Skill = Extract<FCmd, { t: 'skill' }>;
+type Pick = Extract<FCmd, { t: 'pick' }>;
+type Transmit = Extract<FCmd, { t: 'transmit' }>;
+type Choose = Extract<FCmd, { t: 'choose' }>;
 
-function removalValue(x: Ctx, q: SeatId, token: string): number {
-  return removalGainOf(x.v, x.b, x.me, token, q);
+const has = <T extends FCmd['t']>(legal: FCmd[], t: T): Extract<FCmd, { t: T }> | undefined =>
+  legal.find((c): c is Extract<FCmd, { t: T }> => c.t === t);
+
+const meP = (x: Ctx) => x.v.players[x.me]!;
+
+function noiseOf(rng: BotInput<FView, FCmd>['rng']): () => number {
+  return () => rng.float() * 0.04;
 }
 
-function cardCost(x: Ctx, c: FCmd): number {
-  if (c.t === 'play') return 0.35 * keepScore(x.v, x.me, c.card);
-  if (c.t === 'skill' && c.cards?.length) return c.cards.reduce((s, k) => s + 0.5 * keepScore(x.v, x.me, k), 0);
-  return 0;
+function topStack(x: Ctx): StackItem | undefined {
+  return x.v.stack[x.v.stack.length - 1];
 }
 
-function uncertainty(x: Ctx, q: SeatId): number {
-  const bq = x.b[q]!;
-  return 1 - Math.max(bq.tide, bq.amber, bq.drifter);
-}
-
-function revealValue(x: Ctx): number {
-  const p = x.v.players[x.me]!;
-  if (!p.character || p.faceUp) return 0;
-  const ch = characterDef(p.character);
-  const sk = activeSkill(ch);
-  const pas = passiveSkill(ch);
-  const mine = myFaction(x.v, x.me);
-  if (x.v.ruleset === 'brisk' && sk?.brisk === 'overt') return 1.2;
-  if (mine === 'drifter' && pas) {
-    const mission = ch.mission;
-    if (pas.effect === 'freeDir' || pas.effect === 'openDraw' || pas.effect === 'mourn' || pas.effect === 'compoundDraw') {
-      return 0.9;
-    }
-    if (pas.effect === 'forgeryDraw' && mission !== 'clean5') return 0.8;
-  }
-  return 0.1;
-}
-
-function mainValue(x: Ctx, c: FCmd): number {
-  if (c.t === 'reveal') return revealValue(x);
-  const e = effectOf(c);
-  if (!e) return 0;
-  const t = 'target' in c && c.target !== undefined ? c.target : null;
-  const enemy = t !== null ? 1 - teammate(x.b, x.v, x.me, t) : 0;
-  const mine = myFaction(x.v, x.me);
-  const drifter = mine === 'drifter';
-  const mission = drifter ? missionOf(x.v, x.me) : null;
-  const meP = x.v.players[x.me]!;
-  let v = 0;
-
-  if (mission === 'hand7' && x.v.ruleset === 'classic') {
-    switch (e) {
-      case 'dispatch':
-        v = x.v.deckCount + x.v.discard.length >= 2 ? 4 : 0.1;
-        return v - cardCost(x, c);
-      case 'giveDraw':
-        return 3.8;
-      case 'steal':
-        return 2.5;
-      case 'draw':
-        return x.v.deckCount + x.v.discard.length >= 1 ? 2.5 : 0;
-      case 'burn':
-      case 'burnPay': {
-        const rv = removalValue(x, t!, (c as { ref: string }).ref);
-        return rv > 3 ? rv - cardCost(x, c) : -2;
-      }
-      case 'cleanse':
-        return removalValue(x, x.me, (c as { ref: string }).ref);
-      default:
-        return -1;
-    }
-  }
-
-  switch (e) {
-    case 'dispatch':
-      v = x.v.deckCount + x.v.discard.length >= 3 ? 2 : 0.1;
-      break;
-    case 'draw':
-      v = x.v.deckCount + x.v.discard.length >= 2 ? 1 : 0;
-      break;
-    case 'countersign':
-      v = 0.4 + 2 * uncertainty(x, t!);
-      break;
-    case 'idPeek':
-      if (drifter) {
-        const targetLow = x.v.ruleset === 'classic' && x.v.players[t!]!.handCount === 0;
-        v = targetLow ? -2 : 0.1 + uncertainty(x, t!);
-      } else {
-        v = 0.4 + 2 * uncertainty(x, t!);
-      }
-      break;
-    case 'frisk':
-    case 'steal': {
-      v = 0.8 + 0.6 * enemy;
-      // 組織成員：對可能是 hand7 的游離者，拿走牠的手牌是直接的反制
-      if (!drifter && t !== null) v += handDrainGain(x.v, x.b, x.me, t);
-      if (x.v.ruleset === 'classic' && t !== null && x.v.players[t]!.handCount === 1) {
-        v += mission === 'outlast' ? 3.5 : 2;
-      }
-      break;
-    }
-    case 'lookHand':
-      v = 0.3 + 0.4 * enemy;
-      break;
-    case 'burn':
-    case 'burnPay':
-      v = removalValue(x, t!, (c as { ref: string }).ref);
-      break;
-    case 'cleanse':
-      v = drifter ? removalValue(x, x.me, (c as { ref: string }).ref) : 1 + counts(meP.area).forgery;
-      break;
-    case 'recall': {
-      if (x.v.discard.length) {
-        const topKeep = keepScore(x.v, x.me, x.v.discard[x.v.discard.length - 1]!);
-        const minKeep = meP.hand.length ? Math.min(...meP.hand.map((h) => keepScore(x.v, x.me, h))) : 0;
-        v = topKeep - minKeep - 0.3;
-      }
-      break;
-    }
-    case 'giveDraw':
-      v = 1 + 0.4 * (1 - enemy);
-      break;
-    case 'trade':
-      v = 0.2 * enemy;
-      break;
-  }
-  return v - cardCost(x, c);
-}
-
-function expectedRecipient(v: FView): SeatId | null {
+export function expectedRecipient(v: FView): SeatId | null {
   const xm = v.xmit;
   if (!xm) return null;
   if (xm.declared) return xm.declared.seat;
+  if (xm.diverted !== null) return xm.diverted;
   if (xm.candidate !== null) return xm.candidate;
   if (xm.mode === 'courier') return xm.target;
   return nextAlive(v, xm.pos, xm.dir);
 }
 
 function xmitGainFor(x: Ctx, q: SeatId, originOverride?: SeatId): number {
-  const xm = x.v.xmit!;
+  const xm = x.v.xmit;
+  if (!xm) return 0;
   const meta = { mode: xm.mode, sender: xm.sender, origin: originOverride ?? xm.origin };
   return xm.card
     ? gainOf(x.v, x.b, x.me, classesOf(xm.card), q, meta)
-    : expectedGainUnknown(x.v, x.b, x.me, meta.origin, q, meta);
+    : expectedGainUnknown(x.v, x.b, x.me, xm.origin, q, meta);
 }
 
-/** 估計一個堆疊項目結算後對我方的價值 */
 function itemValue(x: Ctx, it: StackItem, depth = 0): number {
-  const own = teammate(x.b, x.v, x.me, it.by);
-  const sign = 2 * own - 1;
-  switch (it.effect) {
-    case 'void':
-    case 'discardVoid': {
-      const target = x.v.stack.find((s) => s.id === it.refItem);
-      return target && depth < 6 ? -itemValue(x, target, depth + 1) : 0;
-    }
-    case 'burn':
-    case 'burnPay':
-      return it.target !== null && it.ref ? removalValue(x, it.target, it.ref) : 0;
-    case 'cleanse':
-      return it.ref ? removalValue(x, it.by, it.ref) : sign * 1.5;
-    case 'intercept':
-    case 'adjIntercept': {
-      const r = expectedRecipient(x.v);
-      return r !== null ? xmitGainFor(x, it.by) - xmitGainFor(x, r) : sign * 1.5;
-    }
-    case 'return':
-    case 'returnRecv': {
-      const decl = x.v.xmit?.declared;
-      return decl ? -xmitGainFor(x, decl.seat) : sign * 1.2;
-    }
-    case 'frisk':
-    case 'steal':
-    case 'lookHand':
-    case 'idPeek':
-    case 'countersign':
-      return sign * 0.8 - (it.target === x.me ? 0.8 : 0);
-    default:
-      return sign * 0.8;
-  }
+  return stackItemValue(x.v, x.b, x.me, it, depth, (target, d) => itemValue(x, target, d));
 }
 
-/** 估計沿方向 dir 傳遞（含最後繞回 sender）的期望收益 */
-function chainGain(x: Ctx, dir: Dir, fromPos: SeatId): number {
+/** 沿方向傳遞（含最後繞回 sender）的期望收益 */
+function chainGain(x: Ctx, dir: 'cw' | 'ccw', fromPos: SeatId): number {
   const v = x.v;
-  const xm = v.xmit!;
+  const xm = v.xmit;
+  if (!xm) return 0;
   const knownCls = xm.card ? classesOf(xm.card) : null;
   let left = 1;
   let val = 0;
@@ -224,13 +88,7 @@ function chainGain(x: Ctx, dir: Dir, fromPos: SeatId): number {
     if (!v.players[q]!.alive) continue;
     if (q === xm.sender) break;
     if (xm.skip.includes(q) && !xm.must.includes(q)) continue;
-    const a = xm.must.includes(q)
-      ? 1
-      : q === x.me
-        ? xmitGainFor(x, x.me) > 0
-          ? 1
-          : 0
-        : acceptProb(v, x.b, q, xm.mode, knownCls, xm.sender);
+    const a = xm.must.includes(q) ? 1 : q === x.me ? (xmitGainFor(x, x.me) > 0 ? 1 : 0) : acceptProb(v, x.b, q, xm.mode, knownCls, xm.sender);
     val += left * a * xmitGainFor(x, q);
     left *= 1 - a;
   }
@@ -238,171 +96,181 @@ function chainGain(x: Ctx, dir: Dir, fromPos: SeatId): number {
   return val;
 }
 
-const IDEMPOTENT = new Set(['rush', 'blockade', 'blockOther', 'skipSelf']);
+function cardCost(x: Ctx, token: string): number {
+  return 0.3 * keepScore(x.v, x.me, token);
+}
 
-function windowValue(x: Ctx, c: FCmd): number {
-  const e = effectOf(c);
-  if (!e) return 0;
+function targetCost(x: Ctx, targets: SeatId[]): number {
+  return targets.includes(x.me) ? 0.4 : 0;
+}
+
+// ───────────── 出牌 ─────────────
+
+function playValue(x: Ctx, c: Play): number {
   const v = x.v;
+  const def = cardDef(c.card);
+  const effect = (c.as ?? def.action) as ActionId;
+  const targets = c.targets ?? [];
+  const ref = c.ref;
   const xm = v.xmit;
-  const point = v.point?.kind;
-  const top = v.stack[v.stack.length - 1];
-  const t = 'target' in c && c.target !== undefined ? c.target : null;
-  const meP = v.players[x.me]!;
-  const myForgery = counts(meP.area).forgery;
-  const mine = myFaction(v, x.me);
-  const mission = mine === 'drifter' ? missionOf(v, x.me) : null;
-
-  // 對同一目標效果相同、重複生效也沒有差別的牌：堆疊上已經有一張還沒結算的就不再打
-  if (IDEMPOTENT.has(e) && v.stack.some((s) => !s.voided && s.effect === e && s.target === t)) return -1;
-
+  const meK = counts(meP(x).area);
   let val = 0;
-  switch (e) {
-    case 'void':
-    case 'discardVoid':
-      val = top && top.by !== x.me ? -itemValue(x, top) - 0.8 : -5;
-      break;
-    case 'return':
-    case 'returnRecv':
-      if (xm?.declared) {
-        val = -xmitGainFor(x, xm.declared.seat) - 1.5;
-        if (mission === 'selfSend' && xm.sender === x.me && xm.declared.seat !== x.me) val += 3.5;
-      }
-      break;
-    case 'intercept':
-    case 'adjIntercept': {
-      const r = point === 'recv' ? xm?.declared?.seat : xm?.candidate;
-      if (xm && r !== undefined && r !== null) val = xmitGainFor(x, x.me) - xmitGainFor(x, r) - 2;
+
+  switch (effect) {
+    case 'void': {
+      const top = topStack(x);
+      val = top && top.by !== x.me && !top.voided ? -itemValue(x, top) - 0.6 : -2;
       break;
     }
-    case 'periscope':
-      val = 1;
+    case 'peek':
+      val = 0.85;
       break;
-    case 'peekXmit':
-      val = 0.5;
-      break;
-    case 'broadcast': {
-      if (xm && !xm.faceUp) {
-        const cls = xm.card ? classesOf(xm.card) : null;
-        if (mission === 'selfSend' && xm.sender === x.me && cls?.includes('forgery') && myForgery < 2) {
-          val = 2.5;
-        } else if (!xm.card && (myForgery >= 2 || mission === 'clean5')) {
-          val = 0.8;
-        } else if (cls?.includes('forgery')) {
-          const r = expectedRecipient(v);
-          const ally = r !== null && teammate(x.b, v, x.me, r) > 0.6;
-          val = ally ? 2 : -1;
-        }
-      }
-      break;
-    }
-    case 'skipSelf': {
-      if (xm && xm.sender !== x.me) {
-        const lockDanger =
-          xm.mode === 'courier' &&
-          xm.target === x.me &&
-          hasPassive(v.players[xm.sender]!, 'courierLock') &&
-          xmitGainFor(x, x.me) < -1.5;
-        const knownBad = xm.card ? xmitGainFor(x, x.me) <= -4 : false;
-        if (lockDanger || knownBad || (!xm.card && myForgery >= 2 && teammate(x.b, v, x.me, xm.origin) < 0.5)) {
-          val = 2.2;
-        }
-      }
-      break;
-    }
-    case 'rush': {
-      if (xm?.card && t !== null) {
-        const g = xmitGainFor(x, t);
-        val = g >= 4 ? g - 1 : 0;
-      }
-      break;
-    }
-    case 'blockade':
-    case 'blockOther': {
-      // 看不到內容時用牌庫未見牌的期望值：游離者差最後一張時，任何真情報都可能讓牠達成
-      if (xm && t !== null && (xm.card || mine !== 'drifter')) {
-        const g = xmitGainFor(x, t);
-        val = g <= -4 ? -g - 1 : 0;
-        if (mission === 'selfSend' && xm.card && xm.sender === x.me && t !== x.me && !classesOf(xm.card).includes('forgery')) {
-          val += 1.5;
-        }
-      }
-      break;
-    }
-    case 'reroute':
-    case 'reverse': {
-      if (!xm) break;
-      if (xm.mode === 'courier' && t !== null && xm.target !== null) {
-        const knownCls = xm.card ? classesOf(xm.card) : null;
-        const evalCourier = (target: SeatId): number => {
-          if (target === x.me) {
-            const gMe = xmitGainFor(x, x.me);
-            const locked = hasPassive(v.players[xm.sender]!, 'courierLock') || xm.must.includes(x.me);
-            return locked ? gMe : Math.max(0, gMe);
-          }
-          const a = xm.must.includes(target) ? 1 : acceptProb(v, x.b, target, 'courier', knownCls, xm.sender);
-          return a * xmitGainFor(x, target) + (1 - a) * xmitGainFor(x, xm.sender);
-        };
-        val = evalCourier(t) - evalCourier(xm.target) - 0.3;
-      } else if (xm.mode !== 'courier') {
-        const oppDir: Dir = xm.dir === 'cw' ? 'ccw' : 'cw';
-        val = chainGain(x, oppDir, xm.pos) - chainGain(x, xm.dir, xm.pos) - 0.3;
-      }
-      break;
-    }
-    case 'switch': {
-      if (!xm || c.t !== 'play') break;
+    case 'intercept': {
       const r = expectedRecipient(v);
-      if (r === null) break;
-      const rest = meP.hand.filter((tok) => tok !== c.card);
-      if (!rest.length) break;
-      const curGain = xmitGainFor(x, r);
-      const oldValue = xm.card ? keepScore(v, x.me, xm.card) : 1.4;
-      let bestSwapVal = -Infinity;
-      for (const tok of rest) {
-        const cls = classesOf(tok);
-        const meta = { mode: xm.mode, sender: xm.sender, origin: x.me };
-        const rawGain = gainOf(v, x.b, x.me, cls, r, meta);
-        let effGain = rawGain;
-        if (r !== x.me) {
-          if (xm.faceUp && !xm.must.includes(r)) {
-            // 明傳換上偽報會讓對方改為拒收，而非吃下
-            const a = acceptProb(v, x.b, r, 'open', cls, xm.sender);
-            effGain = a * rawGain;
-          } else if (!xm.must.includes(r)) {
-            const a = acceptProb(v, x.b, r, xm.mode, cls, xm.sender);
-            effGain = a * rawGain;
-          }
-        }
-        const net = effGain - curGain + 0.2 * (oldValue - keepScore(v, x.me, tok));
-        if (net > bestSwapVal) bestSwapVal = net;
+      val = r !== null ? xmitGainFor(x, x.me) - xmitGainFor(x, r) - 1 : 0.3;
+      break;
+    }
+    case 'consign': {
+      const q = targets[0];
+      val = q !== undefined ? xmitGainFor(x, q) - xmitGainFor(x, x.me) - 0.7 : 0;
+      break;
+    }
+    case 'lock': {
+      const q = targets[0];
+      if (q !== undefined && xm) val = Math.max(-2, Math.min(3, xmitGainFor(x, q))) - 0.4;
+      else val = q !== undefined && enemyness(v, x.b, x.me, q) > 0.6 ? 0.6 : 0;
+      break;
+    }
+    case 'swap': {
+      const sender = xm?.sender ?? x.me;
+      const gainNew = gainOf(v, x.b, x.me, classesOf(c.card), sender, { mode: 'open', sender, origin: x.me });
+      val = gainNew - xmitGainFor(x, sender) - 0.6;
+      break;
+    }
+    case 'burn': {
+      const owner = targets[0] ?? x.me;
+      const token = ref;
+      if (!token) break;
+      const k = counts(v.players[owner]!.area);
+      const ally = teammate(x.b, v, x.me, owner);
+      const forgery = classesOf(token).includes('forgery');
+      if (ally > 0.55) val = forgery ? (k.forgery >= 2 ? 3.4 : 1.4) : -1.2;
+      else val = forgery ? (k.forgery >= 2 ? -3 : -1.1) : 1.7;
+      break;
+    }
+    case 'resupply':
+      val = 1.15 + 0.45 * meK.forgery;
+      break;
+    case 'dossier': {
+      const trueAll = v.players.reduce((s, p) => s + counts(p.area).trueCards, 0);
+      val = trueAll > 7 ? 3 : trueAll > 4 ? 2.1 : -2;
+      break;
+    }
+    case 'rummage': {
+      const q = targets[0];
+      if (q !== undefined) {
+        const e = enemyness(v, x.b, x.me, q);
+        val = (v.players[q]!.handCount > 0 ? 1.1 : -0.2) * e + (v.players[q]!.handCount > 0 ? 0.2 : 0);
       }
-      val = bestSwapVal - 0.6;
+      break;
+    }
+    case 'probe': {
+      const q = targets[0];
+      val = q !== undefined ? enemyness(v, x.b, x.me, q) * 0.9 : 0.2;
+      break;
+    }
+    case 'commission': {
+      const q = targets[0];
+      val = q !== undefined ? 0.35 + 0.7 * enemyness(v, x.b, x.me, q) : 0.3;
+      break;
+    }
+    case 'notice': {
+      const q = targets[0];
+      val = q !== undefined ? 0.5 + 0.35 * enemyness(v, x.b, x.me, q) : 0.3;
+      break;
+    }
+    case 'skip': {
+      const q = targets[0];
+      if (q !== undefined) val = xm ? Math.max(0, xmitGainFor(x, q)) + 0.35 : 0.4;
+      break;
+    }
+    case 'wager': {
+      const q = targets[0];
+      if (q !== undefined) val = expectedGainUnknown(v, x.b, x.me, x.me, q);
+      break;
+    }
+    case 'rebalance':
+      val = meP(x).hand.length >= 2 ? 0.9 : -1;
+      break;
+    case 'fog':
+      val = 0.8;
+      break;
+    case 'divert':
+      val = topStack(x)?.by !== x.me ? 0.9 : 0.1;
+      break;
+    case 'cancelRecv': {
+      const seat = xm?.declared?.seat;
+      val = seat !== undefined ? -xmitGainFor(x, seat) - 1 : 0.3;
       break;
     }
   }
-  return val - cardCost(x, c) * (e === 'void' ? 0.5 : 1);
+  return val - cardCost(x, c.card) - targetCost(x, targets);
 }
 
-/** 估計一次傳遞的期望收益：依候選者順序與收下機率，最後繞回自己 */
-function transmitValue(x: Ctx, c: Extract<FCmd, { t: 'transmit' }>): number {
+// ───────────── 技能 ─────────────
+
+function skillValue(x: Ctx, c: Skill): number {
+  const def: SkillDef = skillDef(c.skill);
+  const targets = c.targets ?? [];
+  let val = skillBaseValue(x.v, x.b, x.me, def, targets);
+  if (def.kind === 'active') val += 0.2;
+  if (def.ruleset === 'classic' && def.limited) val += 0.25;
+  // 作廢類：堆疊上有他人尚未結算的項目時，價值改用該項目的反向值
+  if (def.effect === 'voidAnyCard' || def.effect === 'seizeVoid') {
+    const top = topStack(x);
+    if (top && top.by !== x.me && !top.voided) val = Math.max(val, -itemValue(x, top) - 0.4);
+  }
+  const cost = (c.cards ?? []).reduce((s, token) => s + 0.35 * keepScore(x.v, x.me, token), 0);
+  return val - cost - targetCost(x, targets);
+}
+
+function revealValue(x: Ctx): number {
+  const p = meP(x);
+  if (!p.character || p.faceUp) return 0;
+  const ch = characterDef(p.character);
+  let open = 0;
+  let covered = 0;
+  for (const d of ch.skills[x.v.ruleset]) {
+    const s = 0.4 + (d.kind === 'active' ? 0.3 : 0.15);
+    if (d.requires === 'open') open += s;
+    else covered += s;
+  }
+  let val = open > covered ? 0.8 : 0.15;
+  if (myFaction(x.v, x.me) === 'drifter') val -= 0.25;
+  return val;
+}
+
+// ───────────── 傳遞與接收 ─────────────
+
+function transmitValue(x: Ctx, c: Transmit): number {
   const v = x.v;
   const intel = cardDef(c.card).intel;
-  const cls: IntelClass[] = intel.classes;
-  const meta = { mode: intel.mode, sender: x.me, origin: x.me };
-  const g = (q: SeatId) => gainOf(v, x.b, x.me, cls, q, meta);
-  let val: number;
-  if (intel.mode === 'courier') {
-    const a = acceptProb(v, x.b, c.target!, 'courier', cls, x.me);
-    val = a * g(c.target!) + (1 - a) * g(x.me);
+  const classes = intel.classes;
+  const mode: Mode = c.mode ?? intel.mode;
+  const meta = { mode, sender: x.me, origin: x.me };
+  const g = (q: SeatId) => gainOf(v, x.b, x.me, classes, q, meta);
+  let val = 0;
+  if (mode === 'courier') {
+    const target = c.target ?? nextAlive(v, x.me, 'cw');
+    const a = acceptProb(v, x.b, target, 'courier', classes, x.me);
+    val = a * g(target) + (1 - a) * g(x.me);
   } else {
     const dir = c.dir ?? intel.dir;
     let left = 1;
-    val = 0;
     for (let i = 1; i < v.n; i++) {
       const q = dir === 'cw' ? (x.me + i) % v.n : (x.me - i + v.n) % v.n;
       if (!v.players[q]!.alive) continue;
-      const a = acceptProb(v, x.b, q, intel.mode, cls, x.me);
+      const a = acceptProb(v, x.b, q, mode, classes, x.me);
       val += left * a * g(q);
       left *= 1 - a;
     }
@@ -411,11 +279,190 @@ function transmitValue(x: Ctx, c: Extract<FCmd, { t: 'transmit' }>): number {
   return val - 0.15 * keepScore(v, x.me, c.card);
 }
 
-function best(cands: FCmd[], score: (c: FCmd) => number, rngNoise: () => number): { cmd: FCmd; value: number } {
+function receiveValue(x: Ctx, c: FCmd): number {
+  const v = x.v;
+  const xm = v.xmit;
+  if (!xm) return 0;
+  if (c.t === 'accept') {
+    let val = xmitGainFor(x, x.me);
+    const k = counts(meP(x).area);
+    if (xm.card && classesOf(xm.card).includes('forgery') && k.forgery >= 2 && myFaction(v, x.me) !== 'drifter') {
+      val -= eliminationLoss(v, x.b, x.me);
+    }
+    return val;
+  }
+  if (c.t === 'reject') {
+    return xm.mode === 'courier' ? xmitGainFor(x, xm.sender) : chainGain(x, xm.dir, xm.candidate ?? xm.pos);
+  }
+  return windowValue(x, c);
+}
+
+function windowValue(x: Ctx, c: FCmd): number {
+  if (c.t === 'play') return playValue(x, c);
+  if (c.t === 'skill') return skillValue(x, c);
+  return 0;
+}
+
+// ───────────── 選角 ─────────────
+
+function pickValue(x: Ctx, c: Pick): number {
+  const v = x.v;
+  const drifter = myFaction(v, x.me) === 'drifter';
+  let s = drifter ? drifterPickScore(v, c.character) : orgPickScore(c.character, v.ruleset);
+  if (v.ruleset === 'brisk') s += c.faceUp === orgWantsFaceUp(c.character, 'brisk') ? 0.35 : 0;
+  return s;
+}
+
+// ───────────── 通用選擇 ─────────────
+
+const GIVE_LABELS = new Set([
+  'raidReturn',
+  'drawThreeReturnOne',
+  'drawSixReturnTwo',
+  'redrawExtraSend',
+  'lockDrawGiveCard',
+  'bribeGift',
+  'forfeitForgery',
+  'witherDiscard',
+  'witherChoice',
+  'assassinDiscard',
+  'rummageDiscard',
+  'discardLoop',
+  'scavengeDiscard',
+]);
+
+const TAKE_LABELS = new Set([
+  'lootCard',
+  'bribeIntel',
+  'sellGain',
+  'reclaimRealIntel',
+  'scavengeDiscard',
+  'swapRealIntel',
+  'plantIntelOnForgery',
+]);
+
+const ALLY_SEAT_LABELS = new Set(['coWinner', 'winWithFemale', 'drawFourGiveOne', 'lockDrawGiveCard']);
+
+function cardPickValue(x: Ctx, q: Extract<Question, { q: 'cards' }>, token: string): number {
+  const owner = q.owner;
+  const v = x.v;
+  const take = TAKE_LABELS.has(q.label);
+  const give = GIVE_LABELS.has(q.label);
+  if (take) return keepScore(v, x.me, token);
+  if (give) return -keepScore(v, x.me, token);
+  if (q.zone === 'hand') {
+    if (owner === x.me || owner === null) return -keepScore(v, x.me, token);
+    return keepScore(v, x.me, token);
+  }
+  if (q.zone === 'area') {
+    if (owner === null) return keepScore(v, x.me, token);
+    const ally = teammate(x.b, v, x.me, owner);
+    const cls = classesOf(token);
+    const forgery = cls.includes('forgery');
+    const k = counts(v.players[owner]!.area);
+    if (ally > 0.55) return forgery ? (k.forgery >= 2 ? 3 : 1.2) : -1.4;
+    return forgery ? (k.forgery >= 2 ? -3 : -1) : 1.6;
+  }
+  // discard／look／xmit／exile：預設為取得
+  return keepScore(v, x.me, token);
+}
+
+function seatPickValue(x: Ctx, label: string, q: SeatId): number {
+  const v = x.v;
+  if (ALLY_SEAT_LABELS.has(label)) {
+    return teammate(x.b, v, x.me, q);
+  }
+  const danger = counts(v.players[q]!.area).trueCards * 0.2 + v.players[q]!.handCount * 0.05;
+  return enemyness(v, x.b, x.me, q) + danger;
+}
+
+function optionValue(x: Ctx, q: Extract<Question, { q: 'option' }>, opt: string): number {
+  const v = x.v;
+  const hand = meP(x).hand.length;
+  switch (q.label) {
+    case 'idActionChoice':
+      return opt === 'draw2' ? 1 : opt === 'discard1' ? 0.2 : 0;
+    case 'witherChoice':
+      if (opt === 'discard2') return hand >= 2 ? 0.9 : -1.5;
+      if (opt === 'burn') return 0.3;
+      return 0;
+    case 'declareGiveOrTake': {
+      const r = expectedRecipient(v);
+      const enemy = r !== null ? enemyness(v, x.b, x.me, r) : 0.5;
+      if (opt === 'take') return 0.4 + 0.6 * enemy;
+      if (opt === 'give') return 0.4 + 0.6 * (1 - enemy);
+      return 0;
+    }
+    case 'employerBondDraw':
+      return opt === 'draw' ? 1 : 0.1;
+    case 'peekReveal':
+    case 'quickPeekReveal':
+    case 'peekSwapTopReveal':
+      return opt === 'reveal' ? 0.6 : 0.15;
+    case 'peekSwapTop':
+      return opt === 'keep' ? 0.2 : 0.1;
+    case 'drawMode':
+      return opt === 'std' ? 0.5 : 0.2;
+    default: {
+      let s = 0;
+      if (/draw|take|gain|reveal|add|yes/i.test(opt)) s += 0.8;
+      if (/discard|burn|lose|no|skip/i.test(opt)) s -= 0.5;
+      if (/keep/i.test(opt)) s += 0.05;
+      return s;
+    }
+  }
+}
+
+function colorValue(x: Ctx, color: IntelClass): number {
+  const v = x.v;
+  const xm = v.xmit;
+  if (xm?.card && classesOf(xm.card).includes(color)) return 1.5;
+  const mine = myFaction(v, x.me);
+  const mission = missionOfSeat(v, x.me);
+  const needs = mission?.spec;
+  if (mine === 'drifter' && needs) {
+    const own = counts(meP(x).area);
+    if (needs.type === 'intelCount' && needs.filter === color && own[color] < needs.min) return 1.1;
+    if (needs.type === 'handSet' && (color === 'tide' || color === 'amber')) return 0.8;
+  }
+  if (color === mine) return 1;
+  if (color === 'forgery') return 0.4;
+  return 0.2;
+}
+
+function factionValue(x: Ctx, faction: 'tide' | 'amber' | 'drifter', label: string): number {
+  const v = x.v;
+  const mine = myFaction(v, x.me);
+  if (/guess|declare/i.test(label)) return faction === mine ? 0.2 : faction === 'drifter' ? 0.5 : 0.9;
+  if (faction === mine) return 1;
+  if (faction === 'drifter') return 0.3;
+  return 0.1;
+}
+
+function chooseValue(x: Ctx, q: Question, pick: Array<string | number>): number {
+  if (!pick.length) return 0;
+  switch (q.q) {
+    case 'cards':
+      return pick.reduce((s: number, t) => s + cardPickValue(x, q, String(t)), 0);
+    case 'seats':
+      return pick.reduce((s: number, t) => s + seatPickValue(x, q.label, Number(t)), 0);
+    case 'option':
+      return pick.reduce((s: number, t) => s + optionValue(x, q, String(t)), 0);
+    case 'color':
+      return pick.reduce((s: number, t) => s + colorValue(x, String(t) as IntelClass), 0);
+    case 'faction':
+      return pick.reduce((s: number, t) => s + factionValue(x, String(t) as 'tide' | 'amber' | 'drifter', q.label), 0);
+  }
+  return 0;
+}
+
+// ───────────── 決策 ─────────────
+
+function best(cands: FCmd[], score: (c: FCmd) => number, noise: () => number): { cmd: FCmd; value: number } {
   let top = cands[0]!;
   let topV = -Infinity;
   for (const c of cands) {
-    const s = score(c) + rngNoise();
+    const s = score(c) + noise();
     if (s > topV) {
       top = c;
       topV = s;
@@ -424,100 +471,89 @@ function best(cands: FCmd[], score: (c: FCmd) => number, rngNoise: () => number)
   return { cmd: top, value: topV };
 }
 
-/**
- * 組織成員的收下決策：收下的價值對照「拒收後這張牌的去向」（交給後面的候選者，最後退回傳出者）。
- * 只看收下本身，會在游離者傳出牌時一律拒收，讓牌退回牠手上（selfSend、courier3 等）而不自知。
- */
-function orgReceive(x: Ctx, accept: FCmd, reject: FCmd): FCmd {
-  const v = x.v;
-  const xm = v.xmit!;
-  const me = x.me;
-  const meP = v.players[me]!;
-  if (!xm.card && counts(meP.area).forgery >= 2 && teammate(x.b, v, me, xm.origin) < 0.85) return reject;
-  // 沒有隊友時，收下已知的第 3 張偽報＝出局＝我方必敗；拒收至少還有機會，所以一律拒收
-  if (xm.card && counts(meP.area).forgery >= 2 && classesOf(xm.card).includes('forgery') && expectedMates(v, x.b, me) < 0.25) return reject;
-  const acceptVal = xmitGainFor(x, me);
-  const rejectVal = xm.mode === 'courier' ? xmitGainFor(x, xm.sender) : chainGain(x, xm.dir, xm.pos);
-  return acceptVal >= rejectVal - 0.15 ? accept : reject;
-}
-
 export function normalDecide({ view: v, seat, legal, rng }: BotInput<FView, FCmd>): FCmd {
+  if (!legal.length) throw new Error('normal: no legal command');
   if (legal.length === 1) return legal[0]!;
-  const d = v.decision!;
+  const d = v.decision;
+  if (!d) return legal[0]!;
   const x: Ctx = { v, me: seat, b: beliefs(v, seat) };
-  const noise = () => rng.float() * 0.05;
-  const has = (t: FCmd['t']) => legal.find((c) => c.t === t);
-  const me = v.players[seat]!;
+  const noise = noiseOf(rng);
+
   switch (d.k) {
-    case 'pick': {
-      const drifter = me.identity?.faction === 'drifter';
-      if (drifter) {
-        const bestPick = best(
-          legal,
-          (c) => {
-            if (c.t !== 'pick') return -Infinity;
-            const base = drifterPickScore(v, c.character);
-            if (v.ruleset !== 'brisk') return base;
-            const sk = activeSkill(characterDef(c.character));
-            const wantUp = sk?.brisk === 'overt';
-            return base + (c.faceUp === wantUp ? 0.5 : 0);
-          },
-          noise,
-        );
-        return bestPick.cmd;
-      }
-      // 組織成員：依技能價值評分選角（只看自己的候選），輕快再依技能類型決定蓋或開
+    case 'pick':
       return best(
         legal,
-        (c) => {
-          if (c.t !== 'pick') return -Infinity;
-          const base = orgPickScore(c.character);
-          return v.ruleset === 'brisk' ? base + (c.faceUp === orgWantsFaceUp(c.character) ? 0.3 : 0) : base;
-        },
+        (c) => (c.t === 'pick' ? pickValue(x, c) : -Infinity),
+        noise,
+      ).cmd;
+
+    case 'main': {
+      const opts = legal.filter((c) => c.t !== 'end');
+      if (!opts.length) return has(legal, 'end') ?? legal[0]!;
+      const r = best(
+        opts,
+        (c) => (c.t === 'reveal' ? revealValue(x) : windowValue(x, c)),
+        noise,
+      );
+      return r.value > 0.45 ? r.cmd : (has(legal, 'end') ?? legal[0]!);
+    }
+
+    case 'transmit':
+      return best(
+        legal,
+        (c) => (c.t === 'transmit' ? transmitValue(x, c) : -Infinity),
+        () => rng.float() * 0.08,
+      ).cmd;
+
+    case 'receive':
+      return best(
+        legal,
+        (c) => receiveValue(x, c),
+        noise,
+      ).cmd;
+
+    case 'window': {
+      const opts = legal.filter((c) => c.t !== 'pass');
+      if (!opts.length) return has(legal, 'pass') ?? legal[0]!;
+      const r = best(opts, (c) => windowValue(x, c), noise);
+      return r.value > 0.35 ? r.cmd : (has(legal, 'pass') ?? legal[0]!);
+    }
+
+    case 'offer': {
+      const opts = legal.filter((c) => c.t !== 'pass');
+      if (!opts.length) return has(legal, 'pass') ?? legal[0]!;
+      const r = best(opts, (c) => windowValue(x, c), noise);
+      return r.value > 0.3 ? r.cmd : (has(legal, 'pass') ?? legal[0]!);
+    }
+
+    case 'choose':
+    case 'setup': {
+      if (!('options' in d.q)) return legal[0]!;
+      return best(
+        legal,
+        (c) => (c.t === 'choose' ? chooseValue(x, d.q as Question, c.pick) : -Infinity),
         noise,
       ).cmd;
     }
-    case 'main': {
-      const r = best(
-        legal.filter((c) => c.t !== 'end'),
-        (c) => mainValue(x, c),
-        noise,
-      );
-      return r.value > 0.6 ? r.cmd : has('end')!;
-    }
-    case 'transmit':
-      return best(legal, (c) => transmitValue(x, c as Extract<FCmd, { t: 'transmit' }>), () => rng.float() * 0.1).cmd;
-    case 'receive': {
-      const accept = has('accept')!;
-      const reject = has('reject');
-      if (!reject) return accept;
-      const xm = v.xmit!;
-      const meta = { mode: xm.mode, sender: xm.sender, origin: xm.origin };
-      if (myFaction(v, seat) !== 'drifter') return orgReceive(x, accept, reject);
-      if (xm.card) return gainOf(v, x.b, seat, classesOf(xm.card), seat, meta) > -0.2 ? accept : reject;
-      if (counts(me.area).forgery >= 2 && teammate(x.b, v, seat, xm.origin) < 0.85) return reject;
-      return expectedGainUnknown(v, x.b, seat, xm.origin, seat, meta) > 0 ? accept : reject;
-    }
-    case 'window': {
-      const opts = legal.filter((c) => c.t !== 'pass');
-      if (!opts.length) return has('pass')!;
-      const r = best(opts, (c) => windowValue(x, c), noise);
-      return r.value > 0.4 ? r.cmd : has('pass')!;
-    }
+
     case 'discard':
-    case 'recall-discard':
-    case 'give':
-      return best(legal, (c) => -keepScore(v, seat, (c as { card: string }).card), noise).cmd;
-    case 'swap': {
-      const xm = v.xmit!;
-      const r = xm.candidate ?? (xm.mode === 'courier' ? xm.target! : nextAlive(v, xm.pos, xm.dir));
-      const meta = { mode: xm.mode, sender: xm.sender, origin: seat };
-      return best(legal, (c) => gainOf(v, x.b, seat, classesOf((c as { card: string }).card), r, meta), noise).cmd;
-    }
-    case 'heir':
-      return best(legal, (c) => teammate(x.b, v, seat, (c as { target: SeatId }).target), noise).cmd;
+      return best(
+        legal,
+        (c) => (c.t === 'discard' ? -keepScore(v, seat, c.card) : -Infinity),
+        noise,
+      ).cmd;
   }
 }
 
 /** 中級：從公開行為推估每位玩家的陣營機率，依期望收益與機密任務進度決策 */
-export const normal: BotPolicy<FView, FCmd> = { level: 'normal', decide: normalDecide };
+export const normal = { level: 'normal' as const, decide: normalDecide };
+
+/** 以分數選出最佳傳出（測試與除錯用） */
+export function bestTransmit(v: FView, seat: SeatId, legal: FCmd[], rng: BotInput<FView, FCmd>['rng']): Transmit | null {
+  const x: Ctx = { v, me: seat, b: beliefs(v, seat) };
+  const cands = legal.filter((c): c is Transmit => c.t === 'transmit');
+  if (!cands.length) return null;
+  return best(cands, (c) => transmitValue(x, c as Transmit), () => rng.float() * 0.05).cmd as Transmit;
+}
+
+export type { Choose, Skill };

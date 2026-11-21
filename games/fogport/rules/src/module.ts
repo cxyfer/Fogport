@@ -1,13 +1,19 @@
 import { canonical, seatViewer, type GameModule, type Pending, type RulesetDef, type SeatId } from '@platform/game-sdk';
+import { CARD_IMPLS } from './cards/index';
 import { handle, run, setup } from './engine';
+import { installImpls } from './impls';
 import { legal, timeoutCommand } from './legal';
 import { PARAMS } from './params';
 import { sampleWorld } from './sample';
 import { commandSchema, optionsSchema } from './schema';
 import type { FCmd, FEvent, FState, FView } from './types';
+import { SKILL_IMPLS } from './skills/index';
 import { hiddenFacts, redact, view } from './view';
 
-export const RULES_VERSION = '1';
+// 實作表在這裡安裝一次（impls.ts 不直接匯入 cards／skills，避免循環匯入）
+installImpls(CARD_IMPLS, SKILL_IMPLS);
+
+export const RULES_VERSION = '2';
 
 export const RULESETS: RulesetDef[] = Object.values(PARAMS).map((p) => ({
   id: p.id,
@@ -24,10 +30,12 @@ function pending(s: FState): Pending[] {
   switch (d.k) {
     case 'pick':
       return d.waiting.map((seat) => ({ seat, kind: 'pick', timeoutClass: 'decision' }));
+    // 回應窗口與詢問窗口對外都是 respond：不洩漏這是哪一種（ENGINE_DESIGN §2.9 紅線 5）
     case 'window':
+    case 'offer':
       return d.seats
         .filter((seat) => !d.subs[seat])
-        .map((seat) => ({ seat, kind: 'respond', window: 'response', windowId: d.id, timeoutClass: 'response' }));
+        .map((seat) => ({ seat, kind: 'respond', window: 'response' as const, windowId: d.id, timeoutClass: 'response' as const }));
     case 'main':
       return [{ seat: d.seat, kind: 'main', timeoutClass: 'turn' }];
     default:

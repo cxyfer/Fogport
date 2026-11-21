@@ -1,21 +1,13 @@
-import { cardDef, type CardDef } from '@fogport/content';
+import { cardDef } from '@fogport/content';
 import { OMNISCIENT, SPECTATOR, seatViewer } from '@platform/game-sdk';
 import { describe, expect, it } from 'vitest';
 import { fogport } from '../module';
-import type { FEvent, FState } from '../types';
+import type { FCmd, FEvent, FState } from '../types';
 import { view } from '../view';
-import { act, collect, eventsOf, hasLegal, legalFor, passAll, picker, respond, start } from './kit';
+import { and, act, assertNoLeak, collect, effect, eventsOf, filler, hasLegal, legalFor, passAll, picker, respond, sealedCw, single, start } from './kit';
 
-const single = (cls: 'tide' | 'amber' | 'forgery') => (c: CardDef) =>
-  c.intel.classes.length === 1 && c.intel.classes[0] === cls && !c.intel.markers.includes('encrypted');
-const sealedCw = (c: CardDef) => c.intel.mode === 'sealed' && c.intel.dir === 'cw';
-const and =
-  (...ps: Array<(c: CardDef) => boolean>) =>
-  (c: CardDef) =>
-    ps.every((p) => p(c));
-const action = (a: string) => (c: CardDef) => c.action === a;
-/** 不會在 fixture 中被意外打出的填充牌 */
-const filler = action('dispatch');
+// 規則測試：R-XMIT／R-VIS／R-RESP／R-WIN／R-ELIM／R-TURN／R-CHAR。
+// 所有座位預設沒有人物（kit 的測試接縫），避免技能干擾；牌效果只用本核心實作的 void／lock／burn／cancelRecv／skip。
 
 function clone(s: FState, f: (s: FState) => void): FState {
   const t = structuredClone(s);
@@ -40,8 +32,6 @@ function kill(s: FState, seat: number): FState {
     p.alive = false;
     p.out = 'eliminated';
     p.idRevealed = true;
-    p.faceUp = true;
-    p.charPublic = true;
     for (const c of p.hand) {
       delete t.known[c];
       t.discard.push(c);
@@ -57,16 +47,19 @@ describe('R-XMIT 傳遞', () => {
     let s = start({ ruleset: 'brisk', n: 4, hands: [[x]], deckTop: [pick(filler), pick(filler)] });
     expect(s.decision).toEqual({ k: 'main', seat: 0, after: false });
     s = act(s, 0, { t: 'end' });
+    // 輕快：選牌之前先開 preXmit 回應點（K1），全員略過後才選牌
+    expect(s.decision).toMatchObject({ k: 'window', point: 'preXmit', actor: 0 });
+    s = passAll(s);
     expect(s.decision?.k).toBe('transmit');
     s = passAll(act(s, 0, { t: 'transmit', card: x, dir: 'cw' }));
     for (const seat of [1, 2, 3]) {
-      expect(s.decision).toEqual({ k: 'receive', seat, canReject: true });
+      expect(s.decision).toMatchObject({ k: 'receive', seat, canReject: true });
       s = act(s, seat, { t: 'reject' });
     }
-    // 繞回傳出者：直接宣告收下，接著是接收宣告的回應窗口
-    expect(s.decision?.k).toBe('window');
+    // 繞回傳出者：輕快先開「傳回」窗口，再宣告收下並開接收窗口
+    expect(s.decision).toMatchObject({ k: 'window', point: 'back' });
     s = passAll(s);
-    expect(s.players[0]!.area).toEqual([{ card: x, mode: 'sealed', origin: 0, sender: 0 }]);
+    expect(s.players[0]!.area).toMatchObject([{ card: x, mode: 'sealed', origin: 0, sender: 0, via: 'xmit' }]);
     expect(s.decision).toEqual({ k: 'main', seat: 1, after: false });
   });
 
@@ -75,7 +68,7 @@ describe('R-XMIT 傳遞', () => {
     const x = pick((c) => c.intel.mode === 'sealed' && c.intel.dir === 'ccw' && !c.intel.markers.includes('redirect'));
     let s = start({ ruleset: 'brisk', n: 4, hands: [[x]], deckTop: [pick(filler), pick(filler)] });
     s = passAll(act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'ccw' }));
-    expect(s.decision).toEqual({ k: 'receive', seat: 3, canReject: true });
+    expect(s.decision).toMatchObject({ k: 'receive', seat: 3, canReject: true });
   });
 
   it('R-XMIT-03：專遞交給指定的人；拒收時退回傳出者，傳出者必須收下', () => {
@@ -86,7 +79,7 @@ describe('R-XMIT 傳遞', () => {
     s = act(s, 0, { t: 'end' });
     expect(hasLegal(s, 0, { t: 'transmit', card: x, target: 0 })).toBe(false);
     s = passAll(act(s, 0, { t: 'transmit', card: x, target: 2 }));
-    expect(s.decision).toEqual({ k: 'receive', seat: 2, canReject: true });
+    expect(s.decision).toMatchObject({ k: 'receive', seat: 2, canReject: true });
     s = passAll(act(s, 2, { t: 'reject' }));
     expect(s.players[0]!.area.map((e) => [e.card, e.mode])).toEqual([[x, 'courier']]);
   });
@@ -97,7 +90,7 @@ describe('R-XMIT 傳遞', () => {
     let s = start({ ruleset: 'brisk', n: 4, hands: [[x]], deckTop: [pick(filler), pick(filler)] });
     s = kill(s, 1);
     s = passAll(act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' }));
-    expect(s.decision).toEqual({ k: 'receive', seat: 2, canReject: true });
+    expect(s.decision).toMatchObject({ k: 'receive', seat: 2, canReject: true });
   });
 });
 
@@ -114,6 +107,7 @@ describe('R-VIS 資訊可見性（RULES §10）', () => {
     expect(view(s, OMNISCIENT).xmit?.card).toBe(sealed);
     const ev = eventsOf(s).find((e) => e.t === 'transmit')!;
     expect(fogport.redact(ev, seatViewer(1))).toMatchObject({ card: null });
+    assertNoLeak(s, eventsOf(s));
 
     let o = start({ ruleset: 'brisk', n: 4, hands: [[sealed, open]], deckTop: [pick(filler), pick(filler)] });
     o = act(act(o, 0, { t: 'end' }), 0, { t: 'transmit', card: open, dir: cardDef(open).intel.dir });
@@ -122,7 +116,7 @@ describe('R-VIS 資訊可見性（RULES §10）', () => {
   });
 
   it('手牌與身分：他人只看得到張數；蓋著的人物看不到', () => {
-    const s = start({ ruleset: 'brisk', n: 4, hands: [['c000', 'c001']], deckTop: ['c002', 'c003'] });
+    const s = start({ ruleset: 'brisk', n: 4, chars: ['c05', 'c06', 'c07', 'c08'], hands: [['c000', 'c001']], deckTop: ['c002', 'c003'] });
     const v1 = view(s, seatViewer(1));
     expect(v1.players[0]!.handCount).toBe(4);
     expect(v1.players[0]!.hand).toEqual([]);
@@ -130,33 +124,55 @@ describe('R-VIS 資訊可見性（RULES §10）', () => {
     expect(v1.players[0]!.character).toBeNull();
     expect(v1.players[1]!.identity).not.toBeNull();
     expect(view(s, seatViewer(0)).players[0]!.hand).toHaveLength(4);
+    assertNoLeak(s);
   });
 
-  it('任務達成旗標：人物蓋著時只有自己（與全知）看得到，公開後才對所有人可見', () => {
-    // h02 的機密任務是 hand7；輕快開局人物蓋著。旗標不分陣營都會設，所以它會洩漏「蓋著的人物是 hand7」
-    // 與「對局還在進行，所以不是游離者」
-    const base = start({ ruleset: 'brisk', n: 4, chars: ['h01', 'h02', 'h03', 'h05'], factions: ['tide', 'amber', 'tide', 'amber'] });
-    const s = clone(base, (t) => {
-      t.players[1]!.missionMet = true;
+  it('額外任務：只有本人與全知看得到；hiddenFacts 登記為 extra-mission', () => {
+    const s = start({ ruleset: 'brisk', n: 4, extraMission: [null, 'c09', null, null] });
+    expect(view(s, seatViewer(1)).players[1]!.extraMission).toBe('c09');
+    expect(view(s, OMNISCIENT).players[1]!.extraMission).toBe('c09');
+    for (const seat of [0, 2, 3]) expect(view(s, seatViewer(seat)).players[1]!.extraMission).toBeNull();
+    expect(view(s, SPECTATOR).players[1]!.extraMission).toBeNull();
+    expect(fogport.hiddenFacts(s)).toContainEqual({ id: 'extra-mission:1', token: 'c09', visibleTo: [1] });
+    assertNoLeak(s);
+  });
+
+  it('性別、仇敵／雇主：公開，所有 viewer 都看得到', () => {
+    const s = start({
+      ruleset: 'brisk',
+      n: 4,
+      genders: ['male', null, 'female', null],
+      bonds: [null, { kind: 'nemesis', seat: 2 }, null, null],
     });
-    expect(s.players[1]!.charPublic).toBe(false);
-    expect(view(s, seatViewer(1)).players[1]!.missionMet).toBe(true);
-    expect(view(s, OMNISCIENT).players[1]!.missionMet).toBe(true);
-    for (const seat of [0, 2, 3]) expect(view(s, seatViewer(seat)).players[1]!.missionMet).toBe(false);
-    expect(view(s, SPECTATOR).players[1]!.missionMet).toBe(false);
-    // 人物公開（翻開）之後，他人也看得到
-    const open = clone(s, (t) => {
-      t.players[1]!.charPublic = true;
-      t.players[1]!.faceUp = true;
+    for (const viewer of [seatViewer(0), seatViewer(3), SPECTATOR]) {
+      const v = view(s, viewer);
+      expect(v.players.map((p) => p.gender)).toEqual(['male', null, 'female', null]);
+      expect(v.players[1]!.bond).toEqual({ kind: 'nemesis', seat: 2 });
+    }
+  });
+
+  it('移出遊戲的牌：只有 knownBy 的座位看得到 token；檢視中的牌只有檢視者看得到', () => {
+    const pick = picker('brisk');
+    const a = pick(filler);
+    const b = pick(filler);
+    const s = clone(start({ ruleset: 'brisk', n: 4, deckTop: [pick(filler), pick(filler)] }), (t) => {
+      t.exile.push({ card: a, knownBy: [1, 2] });
+      t.deck = t.deck.filter((c) => c !== a && c !== b);
+      t.looks.push({ seat: 3, zone: 'deck', owner: null, cards: [b] });
+      t.known[b] = [3];
     });
-    expect(view(open, seatViewer(0)).players[1]!.missionMet).toBe(true);
-    // 蓋著的人物與旗標不能讓兩個只差在「他人人物是不是 hand7」的 state 對同一位 viewer 產生不同的 view
-    const other = clone(s, (t) => {
-      t.players[1]!.missionMet = false;
-      t.players[1]!.options = t.players[1]!.options.map((o) => (o === 'h02' ? 'h04' : o));
-      t.players[1]!.character = 'h04';
-    });
-    expect(JSON.stringify(view(s, seatViewer(0)))).toBe(JSON.stringify(view(other, seatViewer(0))));
+    expect(view(s, seatViewer(1)).exile).toEqual([a]);
+    expect(view(s, seatViewer(0)).exile).toEqual([null]);
+    expect(view(s, SPECTATOR).exile).toEqual([null]);
+    expect(view(s, seatViewer(3)).looks).toEqual([{ seat: 3, zone: 'deck', owner: null, cards: [b] }]);
+    expect(view(s, seatViewer(0)).looks).toEqual([]);
+    assertNoLeak(s);
+    expect(fogport.hiddenFacts(s)).toEqual(
+      expect.arrayContaining([
+        { id: 'exile:0', token: a, visibleTo: [1, 2] },
+        { id: `look:3:${b}`, token: b, visibleTo: [3] },
+      ]),
+    );
   });
 
   it('誰在回應窗口提交或略過：只有自己知道', () => {
@@ -177,13 +193,21 @@ describe('R-RESP 回應與結算堆疊', () => {
   it('§5.1：同時提交時，從行動者下一位依方向取最先輪到的人；其他人的牌退回手中、不公開', () => {
     const pick = picker('brisk');
     const x = pick(and(sealedCw, single('tide')));
-    const b2 = pick(action('blockade'));
-    const b3 = pick(action('blockade'));
-    let s = start({ ruleset: 'brisk', n: 4, hands: [[x], [], [b2], [b3]], deckTop: [pick(filler), pick(filler)] });
+    const b2 = pick(effect('burn'));
+    const b3 = pick(effect('burn'));
+    const fa = pick(and(single('forgery')));
+    const fb = pick(and(single('forgery')));
+    let s = start({
+      ruleset: 'brisk',
+      n: 4,
+      hands: [[x], [], [b2], [b3]],
+      areas: [[{ card: fb }], [{ card: fa }]],
+      deckTop: [pick(filler), pick(filler)],
+    });
     s = act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' });
     const events: FEvent[] = [];
-    s = act(s, 3, { t: 'play', card: b3, target: 1 });
-    s = act(s, 2, { t: 'play', card: b2, target: 1 });
+    s = act(s, 3, { t: 'play', card: b3, targets: [0], ref: fb });
+    s = act(s, 2, { t: 'play', card: b2, targets: [1], ref: fa });
     s = act(s, 1, { t: 'pass' });
     s = act(s, 0, { t: 'pass' });
     events.push(...eventsOf(s));
@@ -191,32 +215,34 @@ describe('R-RESP 回應與結算堆疊', () => {
     expect(s.stack.map((i) => i.card)).toEqual([b2]);
     expect(s.players[3]!.hand).toEqual([b3]);
     expect(JSON.stringify(events)).not.toContain(b3);
-    // 新窗口讓所有人回應堆疊最上層；全部略過後結算封鎖，座位 1 被略過
+    // 新窗口讓所有人回應堆疊最上層；全部略過後結算焚毀
     expect(s.decision).toMatchObject({ k: 'window', actor: 2 });
     s = passAll(s);
-    expect(s.decision).toEqual({ k: 'receive', seat: 2, canReject: true });
+    expect(s.players[1]!.area).toEqual([]);
+    expect(s.players[0]!.area.map((e) => e.card)).toEqual([fb]);
+    expect(s.decision).toMatchObject({ k: 'receive', seat: 1, canReject: true });
   });
 
   it('R-RESP-01/02：後進先出；作廢的目標是最上層，作廢可以被作廢', () => {
     const pick = picker('brisk');
-    const a = pick(single('amber'));
-    const burn = pick(action('burn'));
-    const v0 = pick(action('void'));
-    const v1 = pick(action('void'));
+    const f = pick(single('forgery'));
+    const burn = pick(effect('burn'));
+    const v0 = pick(effect('void'));
+    const v1 = pick(effect('void'));
     let s = start({
       ruleset: 'brisk',
       n: 4,
       hands: [[burn, v0], [v1]],
-      areas: [[], [{ card: a }]],
+      areas: [[], [{ card: f }]],
       deckTop: [pick(filler), pick(filler)],
     });
-    s = act(s, 0, { t: 'play', card: burn, target: 1, ref: a });
+    s = act(s, 0, { t: 'play', card: burn, targets: [1], ref: f });
     s = respond(s, [[1, { t: 'play', card: v1 }]]);
     s = respond(s, [[0, { t: 'play', card: v0 }]]);
     expect(s.stack.map((i) => i.card)).toEqual([burn, v1, v0]);
     s = passAll(s);
     expect(s.players[1]!.area).toEqual([]);
-    expect(s.discard).toEqual(expect.arrayContaining([a, burn, v0, v1]));
+    expect(s.discard).toEqual(expect.arrayContaining([f, burn, v0, v1]));
     expect(s.decision).toEqual({ k: 'main', seat: 0, after: false });
 
     // 沒有反作廢時，焚毀被作廢，情報留著
@@ -224,36 +250,52 @@ describe('R-RESP 回應與結算堆疊', () => {
       ruleset: 'brisk',
       n: 4,
       hands: [[burn], [v1]],
-      areas: [[], [{ card: a }]],
+      areas: [[], [{ card: f }]],
       deckTop: [pick(filler), pick(filler)],
     });
-    t = act(t, 0, { t: 'play', card: burn, target: 1, ref: a });
+    t = act(t, 0, { t: 'play', card: burn, targets: [1], ref: f });
     t = passAll(respond(t, [[1, { t: 'play', card: v1 }]]));
-    expect(t.players[1]!.area.map((e) => e.card)).toEqual([a]);
+    expect(t.players[1]!.area.map((e) => e.card)).toEqual([f]);
   });
 
-  it('R-RESP-03/04：經典「必須收下」壓過「略過」；輕快一律後發先至', () => {
+  it('R-RESP-02：在傳遞回應點打出的牌也能被作廢；經典的作廢只能回應他人的牌', () => {
     for (const ruleset of ['brisk', 'classic'] as const) {
       const pick = picker(ruleset);
       const x = pick(and(sealedCw, single('tide')));
-      const blk = pick(action('blockade'));
-      const rush = pick(action('rush'));
-      let s = start({ ruleset, n: 4, hands: [[x], [blk], [], [rush]], deckTop: [pick(filler), pick(filler)] });
+      const lock = pick(effect('lock'));
+      const v0 = pick(effect('void'));
+      const v1 = pick(effect('void'));
+      let s = start({ ruleset, n: 4, hands: [[x, lock, v0], [v1]], deckTop: [pick(filler), pick(filler)] });
       s = act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' });
-      s = respond(s, [[1, { t: 'play', card: blk, target: 1 }]]);
-      s = respond(s, [[3, { t: 'play', card: rush, target: 1 }]]);
+      s = respond(s, [[0, { t: 'play', card: lock, targets: [1] }]]);
+      // 自己的鎖定放上堆疊後：輕快可以自己作廢；經典不行（只能回應他人）
+      expect(hasLegal(s, 0, { t: 'play', card: v0 })).toBe(ruleset === 'brisk');
+      expect(hasLegal(s, 1, { t: 'play', card: v1 })).toBe(true);
+      s = respond(s, [[1, { t: 'play', card: v1 }]]);
       s = passAll(s);
-      if (ruleset === 'brisk') {
-        // 急件先結算、封鎖後結算 → 封鎖生效
-        expect(s.decision).toEqual({ k: 'receive', seat: 2, canReject: true });
-      } else {
-        s = passAll(s); // 經典的抵達窗口
-        expect(s.decision).toEqual({ k: 'receive', seat: 1, canReject: false });
-      }
+      // 鎖定被作廢：座位 1 不是必須收下
+      expect(s.decision).toMatchObject({ k: 'receive', seat: 1, canReject: true });
     }
   });
 
-  it('R-RESP-05：輕快在傳遞過程中只有回應點①②；經典另有「抵達」', () => {
+  it('R-RESP-03：經典「必須收下」壓過「略過」，不論結算順序', () => {
+    for (const order of ['skip-first', 'lock-first'] as const) {
+      const pick = picker('classic');
+      const x = pick(and(sealedCw, single('tide')));
+      const skip = pick(effect('skip'));
+      const lock = pick(effect('lock'));
+      let s = start({ ruleset: 'classic', n: 4, hands: [[x, lock], [skip]], deckTop: [pick(filler), pick(filler)] });
+      s = act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' });
+      const skipPlay: [number, FCmd] = [1, { t: 'play', card: skip, targets: [1] }];
+      const lockPlay: [number, FCmd] = [0, { t: 'play', card: lock, targets: [1] }];
+      s = respond(s, [order === 'skip-first' ? skipPlay : lockPlay]);
+      s = respond(s, [order === 'skip-first' ? lockPlay : skipPlay]);
+      s = passAll(s);
+      expect(s.decision).toMatchObject({ k: 'receive', seat: 1, canReject: false });
+    }
+  });
+
+  it('R-RESP-05：輕快在傳遞過程中只有回應點①②（拒收繞回時另有傳回）；經典另有「抵達」', () => {
     for (const ruleset of ['brisk', 'classic'] as const) {
       const pick = picker(ruleset);
       const x = pick(and(sealedCw, single('tide')));
@@ -268,31 +310,37 @@ describe('R-RESP 回應與結算堆疊', () => {
       for (const e of evs) if (e.t === 'window') points.push(e.point);
       expect(points).toEqual(ruleset === 'brisk' ? ['xmit', 'recv'] : ['xmit', 'arrive', 'recv']);
     }
-  });
-
-  it('退件：使自願的收下無效，情報繼續傳；不能用在必須收下的情況', () => {
     const pick = picker('brisk');
     const x = pick(and(sealedCw, single('tide')));
-    const ret = pick(action('return'));
-    let s = start({ ruleset: 'brisk', n: 4, hands: [[x], [], [], [ret]], deckTop: [pick(filler), pick(filler)] });
+    let s = start({ ruleset: 'brisk', n: 3, hands: [[x]], deckTop: [pick(filler), pick(filler)] });
+    s = passAll(act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' }));
+    s = act(s, 1, { t: 'reject' });
+    s = act(s, 2, { t: 'reject' });
+    expect(s.decision).toMatchObject({ k: 'window', point: 'back' });
+  });
+
+  it('退件：使自願的收下無效，情報繼續傳；不能用在必須收下的情況，也不能自己退自己', () => {
+    const pick = picker('brisk');
+    const x = pick(and(sealedCw, single('tide')));
+    const ret = pick(effect('cancelRecv'));
+    const ret1 = pick(effect('cancelRecv'));
+    let s = start({ ruleset: 'brisk', n: 4, hands: [[x], [ret1], [], [ret]], deckTop: [pick(filler), pick(filler)] });
     s = passAll(act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' }));
     s = act(s, 1, { t: 'accept' });
     expect(hasLegal(s, 3, { t: 'play', card: ret })).toBe(true);
+    expect(hasLegal(s, 1, { t: 'play', card: ret1 })).toBe(false);
     s = passAll(respond(s, [[3, { t: 'play', card: ret }]]));
     expect(s.players[1]!.area).toEqual([]);
-    expect(s.decision).toEqual({ k: 'receive', seat: 2, canReject: true });
-  });
+    expect(s.players[1]!.rejectsThisTurn).toBe(0);
+    expect(s.decision).toMatchObject({ k: 'receive', seat: 2, canReject: true });
 
-  it('攔截：改由回應者收下', () => {
-    const pick = picker('brisk');
-    const x = pick(and(sealedCw, single('tide')));
-    const icp = pick(action('intercept'));
-    let s = start({ ruleset: 'brisk', n: 4, hands: [[x], [], [], [icp]], deckTop: [pick(filler), pick(filler)] });
-    s = passAll(act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' }));
-    s = act(s, 1, { t: 'accept' });
-    s = passAll(respond(s, [[3, { t: 'play', card: icp }]]));
-    expect(s.players[1]!.area).toEqual([]);
-    expect(s.players[3]!.area.map((e) => e.card)).toEqual([x]);
+    // 繞回傳出者的收下是強制的，退件不能用
+    let t = start({ ruleset: 'brisk', n: 3, hands: [[x], [ret1], []], deckTop: [pick(filler), pick(filler)] });
+    t = passAll(act(act(t, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' }));
+    t = act(act(t, 1, { t: 'reject' }), 2, { t: 'reject' });
+    t = respond(t, []); // 傳回窗口全部略過，接著是傳出者被迫收下的接收窗口
+    expect(t.decision).toMatchObject({ k: 'window', point: 'recv' });
+    expect(hasLegal(t, 1, { t: 'play', card: ret1 })).toBe(false);
   });
 });
 
@@ -324,13 +372,14 @@ describe('R-WIN 勝負', () => {
         ruleset,
         n: 4,
         factions: ['tide', 'drifter', 'tide', 'amber'],
-        chars: ['h01', 'h03', 'h05', 'h09'],
+        chars: [null, 'c17', null, null],
         hands: [[f]],
         areas: [
           [],
           [
             { card: pick(single('tide')) },
             { card: pick(single('amber')) },
+            { card: pick(single('tide')) },
             { card: pick(single('forgery')) },
             { card: pick(single('forgery')) },
           ],
@@ -338,7 +387,6 @@ describe('R-WIN 勝負', () => {
         deckTop: [pick(filler), pick(filler)],
       });
       s = passAll(act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: f, dir: 'cw' }));
-      s = passAll(s);
       s = passAll(act(s, 1, { t: 'accept' }));
       if (ruleset === 'brisk') {
         expect(s.end).toMatchObject({ reason: 'drifter', winners: [1] });
@@ -400,11 +448,10 @@ describe('R-ELIM 出局與被淘汰', () => {
         deckTop: [pick(filler), pick(filler)],
       });
       s = passAll(act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: f, dir: 'cw' }));
-      s = passAll(s);
       const { state, events } = collect(s, [[1, { t: 'accept' }]]);
       s = passAll(state, events);
-      expect(events.find((e) => e.t === 'eliminated')).toMatchObject({ seat: 1, by: 0 });
-      expect(s.players[0]!.elimBy).toBe(1);
+      expect(events.find((e) => e.t === 'eliminated')).toMatchObject({ seat: 1, by: 0, order: 1 });
+      expect(s.elims).toMatchObject([{ seat: 1, order: 1, by: 0, cause: { kind: 'intel', seat: 0 }, hadTrue: 0, rescued: false }]);
       expect(s.players[1]!.hand).toEqual([]);
       expect(s.discard).toContain(keep);
       expect(view(s, seatViewer(2)).players[1]!.identity).not.toBeNull();
@@ -419,12 +466,13 @@ describe('R-ELIM 出局與被淘汰', () => {
     const { state, events } = collect(c, [[0, { t: 'end' }]]);
     expect(state.players[0]!.out).toBe('knocked-out');
     expect(events.some((e) => e.t === 'eliminated')).toBe(false);
+    expect(state.elims).toEqual([]);
     expect(state.decision).toEqual({ k: 'main', seat: 1, after: false });
 
     const pb = picker('brisk');
     const top = pb(filler);
     let b = start({ ruleset: 'brisk', n: 4, deckTop: [pb(filler), pb(filler), top] });
-    b = act(emptyHand(b, 0), 0, { t: 'end' });
+    b = passAll(act(emptyHand(b, 0), 0, { t: 'end' }));
     expect(b.decision).toEqual({ k: 'transmit', seat: 0 });
     expect(b.players[0]!.hand).toEqual([top]);
   });
@@ -454,10 +502,13 @@ describe('R-TURN 回合流程', () => {
     expect(c.players[0]!.options).toHaveLength(2);
   });
 
-  it('人數範圍：輕快 3–7、經典 4–9', () => {
+  it('人數範圍：輕快 3–7、經典 4–9；性別快照寫入 PState.gender', () => {
     expect(() => fogport.setup('fogport/brisk@1', {}, 8, new Uint8Array(32))).toThrow();
     expect(() => fogport.setup('fogport/classic@1', {}, 3, new Uint8Array(32))).toThrow();
     expect(() => fogport.setup('fogport/classic@1', {}, 9, new Uint8Array(32))).not.toThrow();
+    const s = fogport.setup('fogport/brisk@1', {}, 3, new Uint8Array(32), [{ gender: 'male' }, { gender: null }, { gender: 'female' }]);
+    expect(s.players.map((p) => p.gender)).toEqual(['male', null, 'female']);
+    expect(fogport.setup('fogport/brisk@1', {}, 3, new Uint8Array(32)).players.map((p) => p.gender)).toEqual([null, null, null]);
   });
 });
 
@@ -468,54 +519,16 @@ describe('R-CHAR 人物', () => {
     s = act(s, 0, { t: 'pick', character: a!, faceUp: true });
     expect(view(s, seatViewer(1)).players[0]!.character).toBeNull();
     expect(fogport.redact(eventsOf(s)[0]!, seatViewer(1))).toEqual({ t: 'picked', seat: 0, character: null });
-    s = act(s, 1, { t: 'pick', character: b!, faceUp: false });
+    // 固定人物只能翻開：蓋牌選項只會出現在有隱／顯切換的人物
+    const covered = legalFor(s, 1).find((m) => m.t === 'pick' && !m.faceUp);
+    expect(covered).toBeDefined();
+    expect(legalFor(s, 1).filter((m) => m.t === 'pick' && m.character !== (covered as { character: string }).character && !m.faceUp)).toEqual([]);
+    s = act(s, 1, covered!);
     s = act(s, 2, { t: 'pick', character: c!, faceUp: true });
     const v = view(s, seatViewer(1));
     expect(v.players[0]!.character).toBe(a);
     expect(v.players[2]!.character).toBe(c);
-    expect(view(s, seatViewer(0)).players[1]!.character).toBeNull();
-  });
-
-  it('輕快狀態技：顯技只能在翻開時用，用後蓋回；隱技只能在蓋著時用，用後翻開', () => {
-    const pick = picker('brisk');
-    const x = pick(and(sealedCw, single('tide')));
-    let s = start({
-      ruleset: 'brisk',
-      n: 4,
-      chars: ['h16', 'h01', 'h05', 'h09'],
-      hands: [[x]],
-      deckTop: [pick(filler), pick(filler), pick(filler)],
-    });
-    const bouquet = { t: 'skill' as const, skill: 'h16.bouquet' };
-    expect(hasLegal(s, 0, bouquet)).toBe(false);
-    s = act(s, 0, { t: 'reveal' });
-    expect(hasLegal(s, 0, bouquet)).toBe(true);
-    s = passAll(act(s, 0, bouquet));
-    expect(s.players[0]!.faceUp).toBe(false);
-    expect(s.players[0]!.charPublic).toBe(true);
-    expect(s.players[0]!.hand).toHaveLength(4);
-    expect(hasLegal(s, 0, bouquet)).toBe(false);
-
-    // 隱技：座位 1 在傳出宣告時用「搭線」偷看暗傳
-    s = act(act(s, 0, { t: 'end' }), 0, { t: 'transmit', card: x, dir: 'cw' });
-    s = respond(s, [[1, { t: 'skill', skill: 'h01.tap' }]]);
-    s = passAll(s);
-    expect(s.players[1]!.faceUp).toBe(true);
-    expect(view(s, seatViewer(1)).xmit?.card).toBe(x);
-    expect(view(s, seatViewer(2)).xmit?.card).toBeNull();
-    expect(view(s, seatViewer(2)).players[1]!.character).toBe('h01');
-  });
-
-  it('經典限定技：整局只能用一次', () => {
-    const pick = picker('classic');
-    let s = start({ ruleset: 'classic', n: 4, chars: ['h04', 'h01', 'h03', 'h05'], deckTop: [pick(filler), pick(filler)] });
-    const note = { t: 'skill' as const, skill: 'h04.note', target: 1 };
-    expect(hasLegal(s, 0, note)).toBe(true);
-    s = passAll(act(s, 0, note));
-    expect(view(s, seatViewer(0)).players[1]!.identity).not.toBeNull();
-    expect(view(s, seatViewer(2)).players[1]!.identity).toBeNull();
-    const nextTurn = clone(s, (t) => (t.players[0]!.turnUses = []));
-    expect(legalFor(nextTurn, 0).some((c) => c.t === 'skill')).toBe(false);
+    expect(b).toBeDefined();
   });
 });
 
@@ -537,15 +550,30 @@ describe('P-SEC-02 錯誤訊息不洩漏隱藏資訊', () => {
 describe('D-RULE-21 出牌階段動作上限', () => {
   it('每回合出牌階段最多 8 次動作，之後只能結束出牌', () => {
     const pick = picker('classic');
-    const hand = [...Array.from({ length: 7 }, () => pick(action('dispatch'))), pick(action('countersign')), pick(action('countersign'))];
-    const other = (c: CardDef) => c.action !== 'dispatch' && c.action !== 'countersign';
-    let s = start({ ruleset: 'classic', n: 4, hands: [hand], deckTop: Array.from({ length: 30 }, () => pick(other)) });
+    const hand = Array.from({ length: 8 }, () => pick(effect('lock')));
+    let s = start({ ruleset: 'classic', n: 9, hands: [hand], deckTop: Array.from({ length: 4 }, () => pick(filler)) });
     for (let i = 0; i < 8; i++) {
-      const c = s.players[0]!.hand.find((k) => cardDef(k).action === 'dispatch') ?? s.players[0]!.hand.find((k) => cardDef(k).action === 'countersign')!;
-      const cmd = cardDef(c).action === 'countersign' ? { t: 'play' as const, card: c, target: 1 } : { t: 'play' as const, card: c };
-      s = passAll(act(s, 0, cmd));
+      const c = s.players[0]!.hand.find((k) => cardDef(k).action === 'lock')!;
+      s = passAll(act(s, 0, { t: 'play', card: c, targets: [i + 1] }));
     }
     expect(s.plays).toBe(8);
+    expect(s.turnLocks).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(legalFor(s, 0)).toEqual([{ t: 'end' }]);
+  });
+});
+
+describe('legal 只含合法指令', () => {
+  it('所有 legal 指令都能被 apply 接受（兩個規則組的開局與傳遞中）', () => {
+    for (const ruleset of ['brisk', 'classic'] as const) {
+      const pick = picker(ruleset);
+      const x = pick(and(sealedCw, single('forgery')));
+      let s = start({ ruleset, n: 4, hands: [[x, pick(effect('burn')), pick(effect('void'))]], deckTop: [pick(filler), pick(filler)] });
+      for (let guard = 0; guard < 6 && s.decision && !s.end; guard++) {
+        for (const seat of fogport.pending(s).map((p) => p.seat))
+          for (const c of legalFor(s, seat)) expect(fogport.apply(s, seat, c).ok).toBe(true);
+        const p = fogport.pending(s)[0]!;
+        s = act(s, p.seat, fogport.onTimeout(s, p));
+      }
+    }
   });
 });

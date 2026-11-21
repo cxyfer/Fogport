@@ -1,183 +1,222 @@
 import {
+  CHARACTERS,
   DECKS,
-  activeSkill,
   cardDef,
   characterDef,
-  passiveSkill,
-  type ActiveEffect,
-  type Dir,
+  skillDef,
+  skillsOf as skillsOfCharacter,
+  type CharacterDef,
+  type Faction,
   type IntelClass,
-  type MissionId,
+  type MissionSpec,
   type Mode,
-  type PassiveEffect,
+  type SkillDef,
+  type SkillEffect,
 } from '@fogport/content';
-import { PARAMS, counts, type FView } from '@fogport/rules';
+import { PARAMS, counts, isGender, type FView, type StackItem } from '@fogport/rules';
 import type { SeatId } from '@platform/game-sdk';
-import { myFaction, teammate, type Belief } from './belief';
-import { THREAT, drifterAcceptProb, drifterThreat, eliminationLoss } from './threat';
+import { myFaction, teammate, unknownClassDist, type Belief } from './belief';
+import { skillImpl } from './core';
 import {
-  areaStats,
-  drifterMissionScore,
-  missionOf,
-  viewSnapshots,
-  withAddedIntel,
-  withRemovedCard,
+  missionCandidates,
+  patchView,
+  progressAfterIntel,
+  progressAs,
+  tokenFor,
   type IntelMeta,
 } from './mission';
+import { drifterThreat, eliminationLoss } from './threat';
 
-export { areaStats, drifterMissionScore, missionOf, type AreaStats, type IntelMeta, type PlayerSnapshot } from './mission';
+export { areaStats, type AreaStats, type IntelMeta } from './mission';
 
-/**
- * 評估游離者選角時的優先度（依規則組與人數）。
- * 分數＝依全中級模擬（兩套規則組各 2,400 局，已含組織反制 D-BOT-07 與單兵出局修正）量到的各任務勝率，
- * 以「20 × 勝率」換算，樣本少時以 20 局的權重向前一版分數收縮（D-BOT-09）；
- * 勝率明顯隨人數改變的任務（selfSend、hand7、elimBy、outlast、courier3 等）依人數分段。
- * 這是模擬擬合的結果，與組織策略互相牽動：組織策略再改動後應重新擬合。
- */
+/** 游離者選角的任務難度（依規則組與人數；只用內容資料與公開狀態） */
 export function drifterPickScore(v: FView, characterId: string): number {
-  const m = characterDef(characterId).mission;
-  const n = v.n;
-  if (v.ruleset === 'brisk') {
-    const scores: Record<MissionId, number> = {
-      mixed: 8.7,
-      courier3: 5.9,
-      forgeryPair: 4.9,
-      selfSend: n === 3 ? 9.9 : n <= 5 ? 5.8 : 3.6,
-      outlast: n <= 4 ? 4.6 : 2.6,
-      pairs: 4.7,
-      open3: n >= 6 ? 3.6 : 5,
-      senders4: n < 4 ? -100 : n === 4 ? 3.2 : n === 5 ? 7.5 : 3.5,
-      elimBy: 4.5,
-      clean5: 2.5,
-      compound2: 2.6,
-      balance: 1.7,
-      // 輕快手牌上限 6，hand7 只能靠真情報張數取勝
-      hand7: 1.5,
-    };
-    return scores[m];
-  }
-  const scores: Record<MissionId, number> = {
-    mixed: 7.6,
-    forgeryPair: 7.8,
-    courier3: (n >= 7 ? 9.4 : 5.1) + (characterId === 'h08' ? 1.4 : 0),
-    compound2: n >= 8 ? 5.4 : 6.8,
-    selfSend: n <= 4 ? 7 : n <= 7 ? 3.7 : 3.5,
-    hand7: n <= 4 ? 8.6 : n <= 7 ? 2.2 : 1.3,
-    elimBy: n <= 4 ? 9.3 : n <= 7 ? 4.7 : 2.2,
-    outlast: n <= 4 ? 5.3 : 0.9,
-    senders4: n === 4 ? 1 : 2.2,
-    open3: n <= 5 ? 2.8 : 2,
-    pairs: 0.9,
-    clean5: 1.3,
-    balance: 1.1,
-  };
-  return scores[m];
+  const ch = characterDef(characterId);
+  const def = ch.missions[v.ruleset];
+  if (!def) return 1;
+  const ease = missionEase(v, def.spec);
+  const style = ch.briskForm === 'state' ? 0.2 : 0;
+  return ease + style;
 }
 
-/** 組織成員的主動技能價值：以全中級模擬（各 2,400 局）量到的各人物座位勝率（相對公平基準）歸納，抽牌類與手牌經濟類最穩定（D-BOT-09） */
-const ORG_ACTIVE: Partial<Record<ActiveEffect, number>> = {
-  giveDraw: 2,
-  draw: 1.6,
-  recall: 1.5,
-  idPeek: 1.4,
-  burnPay: 1.2,
-  steal: 1.2,
-  cleanse: 1,
-  rush: 0.8,
-  adjIntercept: 0.6,
-  skipSelf: 0.5,
-  reverse: 0.4,
-  returnRecv: 0.4,
-  discardVoid: 0.3,
+function missionEase(v: FView, spec: MissionSpec): number {
+  switch (spec.type) {
+    case 'intelCount': {
+      const base =
+        spec.filter === 'any'
+          ? 6 - spec.min * 0.55
+          : spec.filter === 'real'
+            ? 7 - spec.min * 0.6
+            : 7.5 - spec.min * 0.7;
+      return Math.max(0.8, base - (spec.max !== undefined ? 1.2 : 0));
+    }
+    case 'handCount':
+      return spec.min >= 8 ? 2 : spec.min >= 5 ? 3.4 : 4.2;
+    case 'handSet':
+      return 5.2;
+    case 'handCountOnOut':
+      return 3.6;
+    case 'campsEliminated':
+      return 6.2;
+    case 'campWiped':
+      return 4.2;
+    case 'eliminations': {
+      const victim =
+        spec.victim === 'withoutRealIntel'
+          ? 0.6
+          : spec.victim === 'withRealIntel3'
+            ? -1
+            : spec.victim === 'nonDrifter'
+              ? 0.2
+              : 0;
+      const rank = spec.rank === 'secondOrLater' ? -0.8 : 0;
+      return Math.max(1.2, 5.2 - spec.min * 0.9 + victim + rank + (spec.byYou ? 0 : 0.4));
+    }
+    case 'selfOutOrder':
+      return spec.rank === 'first' ? 1.8 : 4.4;
+    case 'genderWins': {
+      const present = v.players.some((p) => p.alive && isGender(v, p.seat, spec.gender));
+      return present ? 3.2 : 1.4;
+    }
+    case 'winDenied':
+      return 3.2;
+    case 'noEliminations':
+      return 3;
+    case 'borrowed':
+      return 3.2;
+    case 'all':
+      return Math.min(...spec.of.map((s) => missionEase(v, s))) + 0.8;
+    case 'any':
+      return Math.max(...spec.of.map((s) => missionEase(v, s)));
+  }
+}
+
+const TAG_VALUE: Record<'harm' | 'help' | 'info' | 'draw' | 'xmit' | 'defense', number> = {
+  draw: 1.25,
+  info: 0.7,
+  harm: 0.8,
+  defense: 0.72,
+  help: 0.5,
+  xmit: 0.62,
 };
 
-const ORG_PASSIVE: Partial<Record<PassiveEffect, number>> = {
-  lowHand: 0.6,
-  mourn: 0.6,
-  rejectDraw: 0.5,
-  compoundDraw: 0.4,
-  voidedDraw: 0.3,
-  legacy: 0.3,
-  openDraw: 0.2,
-  freeDir: 0.2,
-};
-
-/** 組織成員選角：只看自己的候選人物（技能內容是公開規則，沒有任何隱藏資訊） */
-export function orgPickScore(characterId: string): number {
-  const ch = characterDef(characterId);
-  const act = activeSkill(ch);
-  const pas = passiveSkill(ch);
-  return (act ? (ORG_ACTIVE[act.effect] ?? 0) : 0) + (pas ? (ORG_PASSIVE[pas.effect] ?? 0) : 0);
+function metaScore(effect: SkillEffect): number {
+  const meta = skillImpl(effect)?.meta;
+  if (!meta) return 0.35;
+  let s = 0;
+  for (const t of meta.tags) s += TAG_VALUE[t];
+  return s;
 }
 
-/** 輕快：組織成員的人物蓋或開。被動技能要翻開才生效；蓋著只能用 covert 主動技能 */
-export function orgWantsFaceUp(characterId: string): boolean {
-  const ch = characterDef(characterId);
-  const act = activeSkill(ch);
-  const pas = passiveSkill(ch);
-  if (act?.brisk === 'overt') return true;
-  return (pas ? (ORG_PASSIVE[pas.effect] ?? 0) : 0) >= 0.4;
+function skillScore(def: SkillDef): number {
+  const kind = def.kind === 'active' ? 1 : def.kind === 'trigger' ? 0.82 : 0.9;
+  const limited = def.ruleset === 'classic' && def.limited ? 0.18 : 0;
+  return (metaScore(def.effect) + (def.kind === 'active' ? 0.25 : 0)) * kind + limited;
 }
 
-function drifterGainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[], q: SeatId, meta?: IntelMeta): number {
-  const target = v.players[q]!;
-  if (!target.alive) return 0;
-  const mode = meta?.mode ?? 'sealed';
-  const sender = meta?.sender;
-  const origin = meta?.origin ?? sender;
+/** 組織成員選角：只看自己的候選人物（技能內容是公開規則，沒有隱藏資訊） */
+export function orgPickScore(characterId: string, ruleset: 'brisk' | 'classic'): number {
+  const ch = characterDef(characterId);
+  return skillsOfCharacter(ch, ruleset).reduce((s, d) => s + skillScore(d), 0);
+}
 
-  if (q === me) {
-    const snaps = viewSnapshots(v);
-    const beforeSt = areaStats(target.area, me);
-    const afterSt = withAddedIntel(beforeSt, classes, mode, sender, me);
-    return drifterMissionScore(v.ruleset, v.n, me, snaps, afterSt).score - drifterMissionScore(v.ruleset, v.n, me, snaps, beforeSt).score;
+/** 輕快／經典：這個人物希望蓋著還是翻開 */
+export function orgWantsFaceUp(characterId: string, ruleset: 'brisk' | 'classic'): boolean {
+  const ch = characterDef(characterId);
+  let open = 0;
+  let covered = 0;
+  for (const d of skillsOfCharacter(ch, ruleset)) {
+    const s = skillScore(d);
+    if (d.requires === 'open') open += s;
+    else covered += s;
   }
+  return open >= covered;
+}
 
-  const kq = counts(target.area);
-  const bq = b[q]!;
-  const mission = missionOf(v, me);
-  let g = 0;
-
-  // 防止敵對陣營湊滿 3 張同類真情報獲勝
-  for (const X of ['tide', 'amber'] as const) {
-    if (!classes.includes(X)) continue;
-    const after = kq[X] + 1;
-    const w = after >= 3 ? 14 : after === 2 ? 2.5 : 0.8;
-    g -= bq[X] * w;
-  }
-
-  if (classes.includes('forgery')) {
-    const afterF = kq.forgery + 1;
-    if (afterF >= 3) {
-      if (mission === 'elimBy' && origin === me) return 28;
-      if (mission === 'outlast') g += 8;
-      else if (mission === 'forgeryPair') {
-        g += PARAMS[v.ruleset].elimDiscardArea ? -6 : 1.5;
-      } else {
-        g += 3.5;
-      }
-      if (kq.tide >= 2 || kq.amber >= 2) g += 4;
-      if (mission === 'senders4' && v.players.filter((p) => p.alive).length <= 4) {
-        const seen = areaStats(v.players[me]!.area, me).senders;
-        if (!seen.has(q)) g -= 3;
-      }
+/** 游離者的收下機率：依自己候選任務的進度變化 */
+export function drifterAcceptProb(
+  v: FView,
+  q: SeatId,
+  mode: Mode,
+  known: IntelClass[] | null,
+  _sender: SeatId,
+): number {
+  const cands = missionCandidates(v, q);
+  if (!cands.length) return 0.5;
+  const dist = known ? null : unknownClassDist(v);
+  let total = 0;
+  let acc = 0;
+  for (const c of cands) {
+    const base = progressAs(v, q, c.character, 'drifter');
+    const delta = (cls: IntelClass[]) => progressAfterIntel(v, q, c.character, 'drifter', cls, { mode }) - base;
+    let a: number;
+    if (known) {
+      a = delta(known) > -0.02 ? 0.88 : 0.12;
     } else {
-      if (mission === 'forgeryPair') {
-        if (afterF === 2) {
-          const alreadyTwo = v.players.some((o) => o.seat !== me && o.seat !== q && counts(o.area).forgery >= 2);
-          g += alreadyTwo ? 25 : 7.5;
-        } else {
-          g += 3;
-        }
-      } else if (mission === 'elimBy') {
-        g += afterF === 2 ? 3.5 : 1.5;
-      } else if (mission === 'outlast') {
-        g += afterF === 2 ? 2.5 : 1;
-      } else {
-        g += afterF === 2 ? 1.5 : 0.6;
-      }
+      const e = dist!.tide * delta(['tide']) + dist!.amber * delta(['amber']) + dist!.forgery * delta(['forgery']);
+      a = e > 0 ? 0.82 : 0.2;
+    }
+    total += c.weight;
+    acc += c.weight * a;
+  }
+  return total ? acc / total : 0.5;
+}
+
+export function trueCardCount(area: ReadonlyArray<{ card: string }>): number {
+  return counts(area).trueCards;
+}
+
+function rivalDrifterCost(v: FView, b: Belief[], me: SeatId, classes: IntelClass[], q: SeatId, meta: IntelMeta): number {
+  let cost = 0;
+  for (const p of v.players) {
+    const r = p.seat;
+    if (r === me || !p.alive) continue;
+    const pd = b[r]!.drifter;
+    if (pd < 0.05) continue;
+    for (const c of missionCandidates(v, r)) {
+      const before = progressAs(v, r, c.character, 'drifter');
+      const after = r === q ? progressAfterIntel(v, r, c.character, 'drifter', classes, meta) : before;
+      if (after > before) cost += (pd * c.weight * (after - before)) / 2;
     }
   }
+  return cost * 6;
+}
+
+function drifterGainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[], q: SeatId, meta: IntelMeta): number {
+  const p = v.players[q]!;
+  if (!p.alive) return 0;
+  const k = counts(p.area);
+  const trueCls = classes.filter((c) => c !== 'forgery');
+  const forgery = classes.includes('forgery');
+  if (q === me) {
+    const before = progressAs(v, me, p.character, 'drifter');
+    const after = progressAfterIntel(v, me, p.character, 'drifter', classes, meta);
+    let g = (after - before) * 9;
+    const params = PARAMS[v.ruleset];
+    if (params.drifterTrueWin !== null) {
+      const n = k.trueCards + (trueCls.length ? 1 : 0);
+      g += n >= params.drifterTrueWin ? 12 : 0.35 * Math.min(params.drifterTrueWin, n);
+    }
+    if (forgery && k.forgery >= 2) g -= 14;
+    return g;
+  }
+
+  const bq = b[q]!;
+  let g = 0;
+  for (const X of ['tide', 'amber'] as const) {
+    if (!classes.includes(X)) continue;
+    const after = k[X] + 1;
+    const w = after >= 3 ? 11 : after === 2 ? 2.4 : 0.9;
+    g -= bq[X] * w;
+  }
+  if (forgery) {
+    const after = k.forgery + 1;
+    g += (after >= 3 ? 7 : after === 2 ? 1.6 : 0.5) * (bq.drifter + bq.tide + bq.amber);
+  }
+  if (trueCls.length && PARAMS[v.ruleset].drifterTrueWin !== null && k.trueCards + 1 >= PARAMS[v.ruleset].drifterTrueWin!) {
+    g -= bq.drifter * 10;
+  }
+  g -= rivalDrifterCost(v, b, me, classes, q, meta);
   return g;
 }
 
@@ -185,7 +224,7 @@ function drifterGainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[],
  * 情報 `classes` 進入座位 q 的情報區，對我方的期望收益。
  * 正值＝對我有利。勝負與出局的臨界點給很大的權重。
  */
-export function gainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[], q: SeatId, meta?: IntelMeta): number {
+export function gainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[], q: SeatId, meta: IntelMeta = {}): number {
   const p = v.players[q]!;
   if (!p.alive) return 0;
   const mine = myFaction(v, me);
@@ -197,22 +236,21 @@ export function gainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[],
     if (!classes.includes(X)) continue;
     const pX = q === me ? (mine === X ? 1 : 0) : b[q]![X];
     const after = k[X] + 1;
-    const w = after >= 3 ? 12 : after === 2 ? 2 : 1;
+    const w = after >= 3 ? 13 : after === 2 ? 2.4 : 0.9;
     const sign = mine === X ? 1 : -1;
     g += sign * pX * w;
   }
   if (classes.includes('forgery')) {
     const after = k.forgery + 1;
-    if (q === me && after >= 3) {
-      // 自己出局：損失與游離者達成任務同一尺度，單兵出局＝我方必敗（D-BOT-07）
-      g -= eliminationLoss(v, b, me);
+    if (q === me) {
+      if (after >= 3) g -= eliminationLoss(v, b, me);
+      else g -= after === 2 ? 2.4 : 0.6;
     } else {
-      const w = after >= 3 ? 7 : after === 2 ? 1.5 : 0.6;
       const t = teammate(b, v, me, q);
-      g += (1 - 2 * t) * w;
+      g += (1 - 2 * t) * (after >= 3 ? 8 : after === 2 ? 1.7 : 0.6);
     }
   }
-  // 可能的游離者因此推進機密任務的損失（D-BOT-07）
+  // 可能的游離者因此推進機密任務的損失
   g -= drifterThreat(v, b, me, classes, q, meta);
   return g;
 }
@@ -221,109 +259,53 @@ export function gainOf(v: FView, b: Belief[], me: SeatId, classes: IntelClass[],
 export function removalGainOf(v: FView, b: Belief[], me: SeatId, token: string, q: SeatId): number {
   const p = v.players[q]!;
   if (!p.alive) return 0;
-  const mine = myFaction(v, me);
   const cls = cardDef(token).intel.classes;
+  const mine = myFaction(v, me);
+  const without = patchView(v, new Map([[q, { area: p.area.filter((e) => e.card !== token) }]]));
   if (mine !== 'drifter') {
     const entry = p.area.find((e) => e.card === token);
-    const without = {
-      ...v,
-      players: v.players.map((pp) => (pp.seat === q ? { ...pp, area: p.area.filter((e) => e.card !== token) } : pp)),
-    };
-    // 帶上這張牌進來時的傳遞方式與傳出者：游離者任務（open3、courier3、selfSend、senders4）看的是這些
     const meta = entry ? { mode: entry.mode, sender: entry.sender, origin: entry.origin } : undefined;
     return -gainOf(without, b, me, cls, q, meta);
   }
-
   if (q === me) {
-    const snaps = viewSnapshots(v);
-    const beforeSt = areaStats(p.area, me);
-    const afterSt = withRemovedCard(p.area, token, me);
-    return drifterMissionScore(v.ruleset, v.n, me, snaps, afterSt).score - drifterMissionScore(v.ruleset, v.n, me, snaps, beforeSt).score;
+    const before = progressAs(v, me, p.character, 'drifter');
+    const after = progressAs(without, me, p.character, 'drifter');
+    return (after - before) * 7;
   }
-
-  const kq = counts(p.area);
-  const bq = b[q]!;
-  const mission = missionOf(v, me);
+  const k = counts(p.area);
   let g = 0;
   for (const X of ['tide', 'amber'] as const) {
     if (!cls.includes(X)) continue;
-    g += bq[X] * (kq[X] >= 2 ? 5 : 1.2);
+    g += b[q]![X] * (k[X] >= 2 ? 5 : 1.2);
   }
-  if (cls.includes('forgery')) {
-    if (mission === 'forgeryPair') g -= kq.forgery === 2 ? 8 : 3;
-    else if (mission === 'elimBy' || mission === 'outlast') g -= 2.5 * kq.forgery;
-    else g -= 0.8 * kq.forgery;
-  }
+  if (cls.includes('forgery')) g -= k.forgery >= 2 ? 5 : 1.4;
   return g;
 }
 
-/** 看不到內容的情報：依未知牌組合分布與傳出者陣營傾向求期望 */
+/** 看不到內容的情報：依未見牌的類別分布與傳出者陣營傾向求期望 */
 export function expectedGainUnknown(
   v: FView,
   b: Belief[],
   me: SeatId,
   sender: SeatId,
   q: SeatId,
-  meta?: IntelMeta,
+  meta: IntelMeta = {},
 ): number {
-  const seen = new Set<string>();
-  for (const p of v.players) {
-    for (const c of p.hand) seen.add(c);
-    for (const e of p.area) seen.add(e.card);
-  }
-  for (const c of v.discard) seen.add(c);
-  for (const it of v.stack) if (it.card) seen.add(it.card);
-
-  const buckets = new Map<string, { classes: IntelClass[]; count: number }>();
-  for (const c of DECKS[v.ruleset]) {
-    if (seen.has(c.token)) continue;
-    const key = c.intel.classes.join('+');
-    const cur = buckets.get(key);
-    if (cur) cur.count++;
-    else buckets.set(key, { classes: c.intel.classes, count: 1 });
-  }
-
-  if (!buckets.size) {
-    return gainOf(v, b, me, ['tide'], q, meta);
-  }
-
+  const dist = unknownClassDist(v);
   const mine = myFaction(v, me);
   const t = teammate(b, v, me, sender);
   const shift = mine === 'drifter' ? 0 : 2 * t - 1;
-
-  let z = 0;
-  let total = 0;
-  for (const { classes, count } of buckets.values()) {
-    let mult = 1;
-    if (shift !== 0) {
-      if (classes.includes(mine as 'tide')) mult *= 1 + 0.6 * shift;
-      else if (!classes.includes('forgery')) mult *= 1 - 0.3 * shift;
-      if (classes.includes('forgery')) mult *= 1 - 0.6 * shift;
-    }
-    const w = count * Math.max(0.05, mult);
-    z += w;
-    total += w * gainOf(v, b, me, classes, q, meta);
+  const buckets: Array<{ classes: IntelClass[]; w: number }> = [];
+  for (const X of ['tide', 'amber'] as const) {
+    const mult = shift !== 0 ? 1 + 0.5 * shift * (mine === X ? 1 : -1) : 1;
+    buckets.push({ classes: [X], w: Math.max(0.05, dist[X] * mult) });
   }
-  return z ? total / z : 0;
+  buckets.push({ classes: ['forgery'], w: Math.max(0.05, dist.forgery * (shift !== 0 ? 1 - 0.5 * shift : 1)) });
+  const z = buckets.reduce((s, x) => s + x.w, 0);
+  return z ? buckets.reduce((s, x) => s + x.w * gainOf(v, b, me, x.classes, q, meta), 0) / z : 0;
 }
 
-export function hasPassive(
-  p: { alive: boolean; faceUp: boolean; character: string | null },
-  effect: PassiveEffect,
-): boolean {
-  if (!p.alive || !p.faceUp || !p.character) return false;
-  return passiveSkill(characterDef(p.character))?.effect === effect;
-}
-
-export function nextAlive(v: FView, from: SeatId, dir: Dir): SeatId {
-  for (let i = 1; i < v.n; i++) {
-    const q = dir === 'cw' ? (from + i) % v.n : (from - i + v.n) % v.n;
-    if (v.players[q]!.alive) return q;
-  }
-  return from;
-}
-
-/** 估計座位 q 收到此情報時會主動收下的機率：非游離者依經驗規則，游離者依其任務進度，依 q 是游離者的機率混合 */
+/** 估計座位 q 收到此情報時會主動收下的機率 */
 export function acceptProb(
   v: FView,
   b: Belief[],
@@ -332,11 +314,11 @@ export function acceptProb(
   knownClasses: IntelClass[] | null,
   sender: SeatId,
 ): number {
-  const senderP = v.players[sender]!;
-  if (mode === 'courier' && hasPassive(senderP, 'courierLock')) return 1;
+  const xm = v.xmit;
+  if (xm?.must.includes(q) && !xm.skip.includes(q)) return 1;
   const base = baseAcceptProb(v, b, q, mode, knownClasses);
   const pd = b[q]!.drifter;
-  if (pd < THREAT.minP) return base;
+  if (pd < 0.04) return base;
   return (1 - pd) * base + pd * drifterAcceptProb(v, q, mode, knownClasses, sender);
 }
 
@@ -357,82 +339,214 @@ function baseAcceptProb(v: FView, b: Belief[], q: SeatId, mode: Mode, knownClass
   return 0.5;
 }
 
-/** 手牌保留價值：行動用途＋當情報傳出的用途 */
+const ACTION_KEEP: Record<string, number> = {
+  void: 2.4,
+  peek: 1.05,
+  intercept: 1.7,
+  consign: 1.25,
+  cancelRecv: 1.4,
+  lock: 1.2,
+  swap: 1.1,
+  burn: 1.35,
+  divert: 1.15,
+  resupply: 1.3,
+  dossier: 1.15,
+  rummage: 1.5,
+  probe: 1.3,
+  commission: 1,
+  notice: 1,
+  skip: 1,
+  wager: 1.1,
+  rebalance: 0.8,
+  fog: 1,
+};
+
+/** 手牌保留價值：行動用途＋情報面＋機密任務需要 */
 export function keepScore(v: FView, me: SeatId, token: string): number {
   const c = cardDef(token);
   const mine = myFaction(v, me);
-  const actionValue: Record<string, number> = {
-    void: 2.5,
-    dispatch: 2,
-    intercept: 1.6,
-    return: 1.4,
-    burn: 1.5,
-    switch: 1.2,
-    rush: 1.1,
-    blockade: 0.9,
-    reroute: 0.9,
-    periscope: 1,
-    countersign: 1,
-    frisk: 1.2,
-  };
-  let s = actionValue[c.action] ?? 1;
+  let s = ACTION_KEEP[c.action] ?? 1;
 
   if (mine !== 'drifter') {
     for (const cls of c.intel.classes) {
-      if (cls === mine) s += 1.5;
-      else if (cls === 'forgery') s += 0.8;
-      else s -= 0.3;
+      if (cls === mine) s += 1.25;
+      else if (cls === 'forgery') s += 0.7;
+      else s -= 0.25;
     }
+    if (c.intel.classes.length > 1) s += 0.35;
     return s;
   }
 
-  const mission = missionOf(v, me);
-  const st = areaStats(v.players[me]!.area, me);
-  const cls = c.intel.classes;
-  switch (mission) {
-    case 'hand7':
-      if (c.action === 'dispatch') s += 2;
-      if (v.ruleset === 'classic') s += 1.5;
-      break;
-    case 'clean5':
-      s += cls.includes('forgery') ? -0.4 : 1.5;
-      break;
-    case 'compound2':
-      if (cls.length > 1) s += 2.5;
-      else if (v.ruleset === 'classic' && cls.includes('forgery')) s -= 0.5;
-      break;
-    case 'mixed':
-      if (cls.includes('tide') && st.tide === 0) s += 1.4;
-      if (cls.includes('amber') && st.amber === 0) s += 1.4;
-      if (cls.includes('forgery') && st.forgery < 2) s += 1.4;
-      break;
-    case 'balance':
-      for (const x of cls) s += st[x] < 2 ? 1.5 : -0.6;
-      break;
-    case 'pairs':
-      if (cls.includes('tide') && st.tide < 2) s += 1.4;
-      if (cls.includes('amber') && st.amber < 2) s += 1.4;
-      break;
-    case 'open3':
-      if (c.intel.mode === 'open') s += 1.8;
-      break;
-    case 'courier3':
-      if (c.intel.mode === 'courier') s += 1.5;
-      break;
-    case 'selfSend':
-      if (c.action === 'return') s += 2;
-      if (c.action === 'blockade' || c.action === 'rush') s += 1;
-      if (c.intel.mode === 'courier' || (c.intel.mode === 'open' && cls.includes('forgery') && st.forgery < 2)) s += 1.6;
-      break;
-    case 'elimBy':
-    case 'forgeryPair':
-    case 'outlast':
-      if (cls.includes('forgery')) s += 1.6;
-      if (c.action === 'switch' || c.action === 'rush') s += 1.8;
-      break;
+  const p = v.players[me]!;
+  const before = progressAs(v, me, p.character, 'drifter');
+  const after = progressAs(
+    patchView(v, new Map([[me, { hand: [...p.hand, token] }]])),
+    me,
+    p.character,
+    'drifter',
+  );
+  s += (after - before) * 7;
+  const params = PARAMS[v.ruleset];
+  if (params.drifterTrueWin !== null && c.intel.classes.some((x) => x === 'tide' || x === 'amber')) {
+    s += counts(p.area).trueCards < params.drifterTrueWin ? 0.35 : 0;
+  }
+  if (c.intel.classes.includes('forgery')) s += 0.4;
+  return s;
+}
+
+export function nextAlive(v: FView, from: SeatId, dir: 'cw' | 'ccw'): SeatId {
+  for (let i = 1; i < v.n; i++) {
+    const q = dir === 'cw' ? (from + i) % v.n : (from - i + v.n) % v.n;
+    if (v.players[q]!.alive) return q;
+  }
+  return from;
+}
+
+/** 可能的目標敵意（0–1）；用於技能 meta 的 harm 估值 */
+export function enemyness(v: FView, b: Belief[], me: SeatId, q: SeatId): number {
+  return 1 - teammate(b, v, me, q);
+}
+
+export function hasSkillEffect(ch: CharacterDef, ruleset: 'brisk' | 'classic', effect: SkillEffect): boolean {
+  return skillsOfCharacter(ch, ruleset).some((d) => d.effect === effect);
+}
+
+/** 排序用的穩定分數：技能 meta 的總值（供測試與除錯） */
+export function effectMetaScore(effect: SkillEffect): number {
+  return metaScore(effect);
+}
+
+/** 未知牌類別分布（轉出給其他模組） */
+export { unknownClassDist };
+
+/** 卡片效果的常數名稱（避免 bots 散落字串） */
+export const CARD_EFFECTS = {
+  void: 'void',
+  peek: 'peek',
+  intercept: 'intercept',
+  consign: 'consign',
+  cancelRecv: 'cancelRecv',
+  lock: 'lock',
+  swap: 'swap',
+  burn: 'burn',
+  divert: 'divert',
+  resupply: 'resupply',
+  dossier: 'dossier',
+  rummage: 'rummage',
+  probe: 'probe',
+  commission: 'commission',
+  notice: 'notice',
+  skip: 'skip',
+  wager: 'wager',
+  rebalance: 'rebalance',
+  fog: 'fog',
+} as const;
+
+export function stackItemValue(
+  v: FView,
+  b: Belief[],
+  me: SeatId,
+  it: StackItem,
+  depth = 0,
+  valueOfItem: (item: StackItem, depth: number) => number,
+): number {
+  const own = teammate(b, v, me, it.by);
+  const sign = 2 * own - 1;
+  switch (it.effect) {
+    case 'void': {
+      const target = it.refItem !== null ? v.stack.find((s) => s.id === it.refItem) : undefined;
+      return target && depth < 6 ? -valueOfItem(target, depth + 1) : 0;
+    }
+    case 'burn':
+      return it.targets.length && it.ref ? removalGainOf(v, b, me, it.ref, it.targets[0]!) : sign * 1.2;
+    case 'consign':
+    case 'lock':
+    case 'skip':
+    case 'wager':
+    case 'probe':
+    case 'rummage':
+    case 'notice':
+      return sign * 0.9 - (it.targets.includes(me) ? 0.7 : 0);
+    case 'resupply':
+    case 'dossier':
+      return sign * 0.7;
     default:
-      for (const x of cls) s += x === 'forgery' ? 0.8 : 0.6;
-      break;
+      return sign * 0.8;
+  }
+}
+
+/** 由效果與目標估計一次技能使用的基礎價值（不認得每個效果時用 meta） */
+export function skillBaseValue(v: FView, b: Belief[], me: SeatId, def: SkillDef, targets: SeatId[]): number {
+  const meta = skillImpl(def.effect)?.meta;
+  if (!meta) return 0.3;
+  let s = 0;
+  for (const tag of meta.tags) {
+    switch (tag) {
+      case 'draw':
+        s += TAG_VALUE.draw;
+        break;
+      case 'info':
+        s += TAG_VALUE.info;
+        break;
+      case 'defense':
+        s += TAG_VALUE.defense;
+        break;
+      case 'xmit':
+        s += TAG_VALUE.xmit;
+        break;
+      case 'help':
+        s += targets.length
+          ? TAG_VALUE.help * (targets.reduce((t, q) => t + teammate(b, v, me, q), 0) / targets.length)
+          : TAG_VALUE.help * 0.6;
+        break;
+      case 'harm':
+        s +=
+          TAG_VALUE.harm *
+          (targets.length ? targets.reduce((t, q) => t + enemyness(v, b, me, q), 0) / targets.length : 0.5);
+        break;
+    }
   }
   return s;
 }
+
+/** 找出候選人物的技能列表（測試與選角用） */
+export function candidateSkills(characterId: string, ruleset: 'brisk' | 'classic'): SkillDef[] {
+  return skillsOfCharacter(characterDef(characterId), ruleset);
+}
+
+/** 未知牌的類別分布快取輔助：傳出時的期望值 */
+export function intelTokenOfClasses(v: FView, classes: IntelClass[]): string {
+  return tokenFor(v.ruleset, classes);
+}
+
+/** 由 DECKS 找一張符合條件的牌（測試用） */
+export function findDeckCard(
+  ruleset: 'brisk' | 'classic',
+  pred: (c: (typeof DECKS)['brisk'][number]) => boolean,
+  exclude: string[] = [],
+): string {
+  const found = DECKS[ruleset].find((c) => !exclude.includes(c.token) && pred(c));
+  if (!found) throw new Error('no card');
+  return found.token;
+}
+
+/** 人物的全部技能（內容層；bots 用來說明與除錯） */
+export function characterSkills(ch: CharacterDef, ruleset: 'brisk' | 'classic'): SkillDef[] {
+  return skillsOfCharacter(ch, ruleset);
+}
+
+/** 人物在規則組的性別（供選角與任務估值） */
+export function characterGender(characterId: string): CharacterDef['gender'] {
+  return characterDef(characterId).gender;
+}
+
+/** 目前存活且被視為該性別的座位 */
+export function genderSeats(v: FView, g: 'male' | 'female'): SeatId[] {
+  return v.players.filter((p) => p.alive && isGender(v, p.seat, g)).map((p) => p.seat);
+}
+
+/** 全部人物（測試與候選任務用） */
+export { CHARACTERS };
+
+/** 技能效果 id 的別名（避免呼叫端直接依賴字串） */
+export type { SkillEffect, SkillDef, Faction };

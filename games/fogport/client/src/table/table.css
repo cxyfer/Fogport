@@ -263,6 +263,36 @@ button.fp-seat__btn:focus-visible { box-shadow: var(--glow-brass); }
 .fp-pick__select:focus-visible { box-shadow: var(--glow-brass); }
 .fp-pick__actions { display: flex; gap: var(--sp-2); padding: 0 var(--sp-3) var(--sp-3); flex-wrap: wrap; }
 
+/* ─── 通用選擇（choose／setup） ─── */
+.fp-choose {
+  position: absolute;
+  z-index: 19;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  width: min(820px, calc(100% - 16px));
+  max-height: 62%;
+  overflow: auto;
+  padding: var(--sp-3);
+  background: var(--ink-800);
+  border: 1px solid var(--brass-500);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+}
+.fp-choose__head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); }
+.fp-choose__head h3 { margin: 0; font-family: var(--font-display); font-size: var(--fs-lg); }
+.fp-choose__hint { margin: 4px 0 var(--sp-2); color: var(--text-on-ink-muted); font-size: var(--fs-sm); }
+.fp-choose__options { display: flex; flex-wrap: wrap; gap: 6px; }
+.fp-choose__options.is-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: var(--sp-2); }
+.fp-choose__card { border-radius: var(--radius-sm); outline: 2px solid transparent; outline-offset: 2px; }
+.fp-choose__card.is-on { outline-color: var(--brass-300); }
+.fp-choose__actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-2); flex-wrap: wrap; }
+.fp-choose__count { margin-right: auto; color: var(--text-on-ink-muted); font-size: var(--fs-xs); }
+.fp-hand.is-muted { opacity: 0.5; }
+.fp-hand.is-muted .fa-card--button { cursor: default; }
+.fp-seat.flash-show .fp-seat__btn { border-color: var(--brass-300); }
+.fp-seat.flash-rescued .fp-seat__btn { border-color: var(--paper-400); box-shadow: 0 0 18px rgba(243, 236, 221, 0.35); }
+
 .fp-char { display: flex; gap: var(--sp-3); align-items: flex-start; }
 .fp-char.is-compact { gap: var(--sp-2); }
 .fp-char > svg { flex: none; border-radius: var(--radius-sm); }
@@ -339,7 +369,8 @@ button.fp-seat__btn:focus-visible { box-shadow: var(--glow-brass); }
   .fp-prompt__actions .uk-btn { flex: 1 1 auto; }
   .fp-log { max-height: 150px; }
   /* 手機：選角面板放在頂欄下方、內部捲動（置中會讓標題被頂欄蓋住） */
-  .fp-pick {
+  .fp-pick,
+  .fp-choose {
     position: fixed;
     top: calc(60px + env(safe-area-inset-top));
     bottom: calc(8px + env(safe-area-inset-bottom));

@@ -1,12 +1,13 @@
 import { useId } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { ACTION_TIMING, CONTENT_TEXT, cardDef, isCardToken } from '@fogport/content';
-import type { ActionId, Dir, IntelClass, Marker, Mode, RulesetKey } from '@fogport/content';
+import { ACTION_SPECS, CONTENT_TEXT, actionText, cardDef, isCardToken } from '@fogport/content';
+import type { ActionId, ActionSpec, CardDef, Dir, Faction, IdentityAction, IntelClass, Marker, Mode, Point, RulesetKey } from '@fogport/content';
 import type { Locale } from '@platform/ui-kit';
-import { ICON_SHAPES } from './icons';
+import { ACTION_ICON_SHAPES, ACTION_TOTEM_FILLS, ICON_SHAPES } from './icons';
 import type { IconName } from './icons';
-import { classShape } from './marks';
+import { classShape, factionShape } from './marks';
 import { rasterFor } from './manifest';
+import { EFFECT_LINE_HEIGHT, EFFECT_TOP, EFFECT_X, layoutEffectText, measure, nameFontSize } from './cardText';
 
 /** 卡面比例 63:88（ART §6） */
 export type CardSize = 'sm' | 'md' | 'lg';
@@ -46,203 +47,122 @@ function ShapeAt(p: { cls: IntelClass; x: number; y: number; size: number }) {
   );
 }
 
-/* ---------- 文字量測與折行 ---------- */
-
-const CJK = /[⺀-鿿＀-￯　-〿]/;
-const NO_LINE_START = new Set(['，', '。', '；', '：', '、', '）', '」', '』', '！', '？', ',', '.', ';', ':', '!', '?', ')']);
-
-function charEm(ch: string): number {
-  if (CJK.test(ch)) return 1;
-  if (ch === ' ') return 0.3;
-  if (/[A-Z]/.test(ch)) return 0.74;
-  if (/[iljtfI.,;:'!|]/.test(ch)) return 0.32;
-  if (/[mwMW]/.test(ch)) return 0.9;
-  return 0.6;
-}
-
-/** 以 em 為單位估計寬度 */
-function measure(text: string): number {
-  let w = 0;
-  for (const ch of text) w += charEm(ch);
-  return w;
-}
-
-function wrap(text: string, fs: number, maxW: number): string[] {
-  const tokens = text.match(/[⺀-鿿＀-￯　-〿]|[^\s⺀-鿿＀-￯　-〿]+|\s+/g) ?? [];
-  const lines: string[] = [];
-  let cur: string[] = [];
-  const width = (xs: string[]) => measure(xs.join('').trimEnd()) * fs;
-  for (const tk of tokens) {
-    if (/^\s+$/.test(tk)) {
-      if (cur.length) cur.push(' ');
-      continue;
-    }
-    if (cur.length && width([...cur, tk]) > maxW) {
-      if (NO_LINE_START.has(tk) && cur.length > 1) {
-        // 禁則：標點不能行首，把前一個字一起帶到下一行
-        const last = cur.pop()!;
-        lines.push(cur.join('').trimEnd());
-        cur = [last, tk];
-      } else {
-        lines.push(cur.join('').trimEnd());
-        cur = [tk];
-      }
-    } else {
-      cur.push(tk);
-    }
-  }
-  if (cur.join('').trim()) lines.push(cur.join('').trim());
-  return lines;
-}
-
-/** 由大到小試字級，直到行數不超過上限；仍超過就截斷加刪節號 */
-function fitText(text: string, maxW: number, maxLines: number, sizes: number[]): { lines: string[]; fs: number } {
-  for (const fs of sizes) {
-    const lines = wrap(text, fs, maxW);
-    if (lines.length <= maxLines) return { lines, fs };
-  }
-  const fs = sizes[sizes.length - 1]!;
-  const lines = wrap(text, fs, maxW).slice(0, maxLines);
-  lines[maxLines - 1] = lines[maxLines - 1]!.replace(/.$/, '…');
-  return { lines, fs };
-}
-
-/* ---------- 12 種行動的中央圖騰（座標 ±90，原點在中心） ---------- */
+/* ---------- 19 種功能牌的中央圖騰 ---------- */
 
 const K = 'var(--ink-800)';
 const B = 'var(--brass-500)';
 const P = 'var(--paper-50)';
 
-function diamondTicks(r: number): ReactNode {
-  return [0, 90, 180, 270].map((a) => (
-    <path key={a} d={`M0,${-r} l6,8 l-6,8 l-6,-8 z`} fill={B} transform={`rotate(${a})`} />
-  ));
+/** 圖騰與圖示共用同一組輪廓（icons.tsx）：放大 7 倍填滿約 ±84 的範圍，底下加上紙、黃銅、朱紅的底色層 */
+const TOTEM_UNIT = 7;
+
+function Totem(props: { action: ActionId; scale: number }) {
+  const s = TOTEM_UNIT * props.scale;
+  return (
+    <g transform={`scale(${s.toFixed(3)}) translate(-12 -12)`} color={K} strokeLinecap="round" strokeLinejoin="round">
+      {ACTION_TOTEM_FILLS[props.action]}
+      <g fill="none" stroke={K} strokeWidth={1.0}>
+        {ACTION_ICON_SHAPES[props.action]}
+      </g>
+    </g>
+  );
 }
 
-const TOTEMS: Record<ActionId, ReactNode> = {
-  // 作廢：禁止符號
-  void: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <circle r={62} fill={P} stroke={K} strokeWidth={8} />
-      <circle r={46} fill="none" stroke={B} strokeWidth={3} />
-      <path d="M-44,-44 L44,44" stroke={K} strokeWidth={15} strokeLinecap="butt" />
-      <path d="M-44,-44 L44,44" stroke={B} strokeWidth={5} strokeLinecap="butt" />
-      {diamondTicks(94)}
+/* ---------- 使用時機：右上角徽記與圖騰下方的時機軌 ---------- */
+
+type ContentText = (typeof CONTENT_TEXT)['zh-TW'];
+
+/** 回應點依「牌堆疊 → 選牌之前 → 傳出 → 抵達 → 接收 → 傳回」的順序排列 */
+const RESPONSE_SLOTS: Point[] = ['card', 'preXmit', 'xmit', 'arrive', 'recv', 'back'];
+
+/** 時機軌上各回應點的 x 座標（卡面座標）；牌堆疊與傳遞流程之間多空一格 */
+const PIP_X: Record<Point, number> = { card: 404, preXmit: 437, xmit: 470, arrive: 504, recv: 538, back: 572 };
+
+/** 該規則組的功能牌規格；牌不在這個規則組時，改取另一個規則組的規格 */
+function specFor(ruleset: RulesetKey, action: ActionId): ActionSpec | undefined {
+  const other: RulesetKey = ruleset === 'brisk' ? 'classic' : 'brisk';
+  return ACTION_SPECS[ruleset].find((x) => x.action === action) ?? ACTION_SPECS[other].find((x) => x.action === action);
+}
+
+/** 圖騰下方的時機軌：左側標出限定回合，右側五個點亮起的是可回應的時機 */
+function TimingTrack(props: { spec: ActionSpec; points: Point[]; t: ContentText; y: number }) {
+  const { spec, points, t, y } = props;
+  const scope = spec.turn === 'any' ? null : t.turn[spec.turn];
+  return (
+    <g>
+      {scope ? (
+        <text x={44} y={y + 9} fontFamily="var(--font-body)" fontWeight={700} fontSize={26} fill="var(--text-on-paper)">
+          {scope}
+        </text>
+      ) : null}
+      {points.length ? (
+        <g>
+          <path d={`M${PIP_X.card},${y} H${PIP_X.back}`} stroke={B} strokeOpacity={0.55} strokeWidth={2} />
+          {RESPONSE_SLOTS.map((pt) => {
+            const x = PIP_X[pt];
+            const lit = points.includes(pt);
+            const fill = lit ? B : P;
+            const stroke = lit ? K : 'var(--ink-600)';
+            const sw = lit ? 3 : 2;
+            const op = lit ? 1 : 0.5;
+            return (
+              <g key={pt}>
+                <title>{t.points[pt]}</title>
+                {pt === 'card' ? (
+                  <rect x={x - 10} y={y - 14} width={20} height={28} rx={3} fill={fill} stroke={stroke} strokeOpacity={op} strokeWidth={sw} />
+                ) : (
+                  <path d={`M${x},${y - 12} l12,12 l-12,12 l-12,-12 z`} fill={fill} stroke={stroke} strokeOpacity={op} strokeWidth={sw} strokeLinejoin="round" />
+                )}
+              </g>
+            );
+          })}
+        </g>
+      ) : null}
     </g>
-  ),
-  // 密函：封蠟信封
-  dispatch: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <rect x={-80} y={-52} width={160} height={104} rx={6} fill={P} stroke={K} strokeWidth={7} />
-      <path d="M-80,52 L-22,-2 M80,52 L22,-2" fill="none" stroke={K} strokeWidth={4} />
-      <path d="M-80,-52 L0,14 L80,-52" fill="none" stroke={K} strokeWidth={7} />
-      <circle cx={0} cy={14} r={21} fill="var(--vermilion-600)" stroke={K} strokeWidth={4} />
-      <path d="M0,4 V24 M-10,14 H10" stroke={P} strokeWidth={4} />
-    </g>
-  ),
-  // 對暗號：兩半圓互相扣合
-  countersign: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <path d="M-6,-62 A62,62 0 0 0 -6,62 Z" fill={P} stroke={K} strokeWidth={7} />
-      <path d="M6,-62 A62,62 0 0 1 6,62 Z" fill={B} stroke={K} strokeWidth={7} />
-      <circle cx={-36} cy={-16} r={6} fill={K} />
-      <circle cx={-36} cy={16} r={6} fill={K} />
-      <path d="M22,-16 h24 M22,16 h24" stroke={K} strokeWidth={7} />
-    </g>
-  ),
-  // 搜身：放大鏡
-  frisk: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <path d="M22,22 L74,74" stroke={K} strokeWidth={16} />
-      <circle cx={-14} cy={-14} r={50} fill={P} stroke={K} strokeWidth={9} />
-      <circle cx={-14} cy={-14} r={35} fill="none" stroke={B} strokeWidth={3} />
-      <path d="M-36,-14 H8 M-14,-36 V8" stroke={B} strokeWidth={4} />
-    </g>
-  ),
-  // 焚毀：火焰
-  burn: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <path d="M0,-86 C26,-50 62,-26 58,24 C54,62 26,86 0,86 C-26,86 -54,62 -58,24 C-62,-26 -26,-50 0,-86 Z" fill={B} stroke={K} strokeWidth={7} />
-      <path d="M0,-18 C14,2 30,14 28,38 C26,56 12,64 0,64 C-12,64 -26,56 -28,38 C-30,14 -14,2 0,-18 Z" fill="var(--vermilion-600)" stroke={K} strokeWidth={4} />
-    </g>
-  ),
-  // 窺鏡：潛望鏡
-  periscope: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <path d="M-88,10 q11,-11 22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0" fill="none" stroke={B} strokeWidth={4} />
-      <rect x={-14} y={-56} width={28} height={112} fill={P} stroke={K} strokeWidth={7} />
-      <path d="M-14,-54 V-84 H58 V-54 Z" fill={P} stroke={K} strokeWidth={7} />
-      <circle cx={43} cy={-69} r={9} fill={B} stroke={K} strokeWidth={3} />
-      <path d="M14,54 V84 H-58 V54 Z" fill={P} stroke={K} strokeWidth={7} />
-      <circle cx={-43} cy={69} r={9} fill={B} stroke={K} strokeWidth={3} />
-    </g>
-  ),
-  // 調包：兩張牌互換
-  switch: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <g transform="rotate(-12 -30 0)">
-        <rect x={-70} y={-58} width={64} height={96} rx={6} fill={P} stroke={K} strokeWidth={7} />
-      </g>
-      <g transform="rotate(12 30 0)">
-        <rect x={6} y={-38} width={64} height={96} rx={6} fill={B} stroke={K} strokeWidth={7} />
-      </g>
-      <path d="M-22,-76 Q10,-98 44,-74 M34,-86 L46,-74 L32,-66" fill="none" stroke={K} strokeWidth={6} />
-      <path d="M22,78 Q-10,100 -44,76 M-34,88 L-46,76 L-32,68" fill="none" stroke={K} strokeWidth={6} />
-    </g>
-  ),
-  // 改道：岔路
-  reroute: (
-    <g fill="none" stroke={K} strokeWidth={9} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M0,76 V8" />
-      <path d="M0,8 C0,-26 -30,-36 -52,-58" />
-      <path d="M0,8 C0,-26 30,-36 52,-58" />
-      <path d="M-30,-51 L-54,-60 L-51,-36" />
-      <path d="M30,-51 L54,-60 L51,-36" />
-      <circle cx={0} cy={76} r={9} fill={B} strokeWidth={5} />
-      <path d="M0,-2 l8,10 l-8,10 l-8,-10 z" fill={B} strokeWidth={4} />
-    </g>
-  ),
-  // 封鎖：路障
-  blockade: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <path d="M-60,18 L-70,70 M60,18 L70,70 M-84,70 h28 M56,70 h28" fill="none" stroke={K} strokeWidth={8} />
-      <rect x={-84} y={-26} width={168} height={44} rx={4} fill={P} stroke={K} strokeWidth={7} />
-      {[-64, -24, 16, 56].map((x) => (
-        <path key={x} d={`M${x},-24 h20 l-14,40 h-20 z`} fill={B} />
-      ))}
-      <path d="M0,-26 V-42" stroke={K} strokeWidth={6} />
-      <circle cx={0} cy={-52} r={10} fill="var(--vermilion-600)" stroke={K} strokeWidth={4} />
-    </g>
-  ),
-  // 急件：帶速度線的信封
-  rush: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <path d="M-88,-24 h40 M-76,0 h28 M-88,24 h40" fill="none" stroke={B} strokeWidth={8} />
-      <rect x={-30} y={-42} width={108} height={80} rx={6} fill={P} stroke={K} strokeWidth={7} />
-      <path d="M-30,-42 L24,0 L78,-42" fill="none" stroke={K} strokeWidth={7} />
-      <path d="M24,30 v2" stroke="var(--vermilion-600)" strokeWidth={10} />
-    </g>
-  ),
-  // 退件：回頭箭頭加信封
-  return: (
-    <g strokeLinecap="round" strokeLinejoin="round">
-      <rect x={34} y={-74} width={50} height={36} rx={4} fill={P} stroke={K} strokeWidth={5} />
-      <path d="M34,-74 L59,-56 L84,-74" fill="none" stroke={K} strokeWidth={5} />
-      <path d="M34,-52 H-12 A46,46 0 0 0 -12,40 H32" fill="none" stroke={K} strokeWidth={11} />
-      <path d="M14,22 L36,40 L14,58" fill="none" stroke={K} strokeWidth={11} />
-      <path d="M34,-52 H-12 A46,46 0 0 0 -12,40 H32" fill="none" stroke={B} strokeWidth={3.5} />
-    </g>
-  ),
-  // 攔截：四方向內收
-  intercept: (
-    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-      <circle r={86} stroke={B} strokeWidth={3.5} strokeDasharray="6 9" />
-      <path d="M-24,-74 L0,-50 L24,-74 M-24,74 L0,50 L24,74 M-74,-24 L-50,0 L-74,24 M74,-24 L50,0 L74,24" stroke={K} strokeWidth={9} />
-      <path d="M0,-44 V-28 M0,44 V28 M-44,0 H-28 M44,0 H28" stroke={K} strokeWidth={6} />
-      <path d="M0,-20 L20,0 L0,20 L-20,0 Z" fill={B} stroke={K} strokeWidth={6} />
-    </g>
-  ),
+  );
+}
+
+/* ---------- 身分動作表（探口風、布告） ---------- */
+
+const FACTION_ORDER: Faction[] = ['tide', 'amber', 'drifter'];
+
+const IDENTITY_SIGN: Record<IdentityAction, { text: string; color: string }> = {
+  draw2: { text: '+2', color: 'var(--paper-50)' },
+  discard1: { text: '−1', color: 'var(--vermilion-400)' },
 };
+
+/** 一列：左邊是身分記號（形狀加陣營色），右邊是一張牌與 +2／−1 */
+function IdentityChip(props: { x: number; y: number; w: number; h: number; faction: Faction; action: IdentityAction; title: string }) {
+  const { x, y, w, h, faction, action, title } = props;
+  const shape = h * 0.56;
+  const sign = IDENTITY_SIGN[action];
+  const bodyX = h * 0.95;
+  const gw = h * 0.3;
+  const gh = h * 0.46;
+  const mid = bodyX + (w - bodyX) / 2;
+  const fs = h * 0.5;
+  return (
+    <g transform={`translate(${x} ${y})`} data-identity-chip={faction}>
+      <title>{title}</title>
+      <rect width={w} height={h} rx={h * 0.22} fill={K} stroke={B} strokeWidth={2.5} />
+      <svg x={h * 0.2} y={(h - shape) / 2} width={shape} height={shape} viewBox="0 0 24 24" overflow="visible">
+        {factionShape(faction)}
+      </svg>
+      <path d={`M${bodyX - 6},${h * 0.2} V${h * 0.8}`} stroke="var(--paper-400)" strokeOpacity={0.5} strokeWidth={2} />
+      <rect x={mid - gw - fs * 0.35} y={(h - gh) / 2} width={gw} height={gh} rx={3} fill={P} stroke={B} strokeWidth={2} />
+      <text
+        x={mid + fs * 0.05}
+        y={h / 2 + fs * 0.36}
+        fontFamily="var(--font-display)"
+        fontWeight={900}
+        fontSize={fs}
+        fill={sign.color}
+      >
+        {sign.text}
+      </text>
+    </g>
+  );
+}
 
 /* ---------- 底部電報紙條色帶（卡面與 IntelStrip 共用） ---------- */
 
@@ -441,6 +361,31 @@ function cardClass(size: CardSize, extra: string[]): string {
   return ['fa-card', `fa-card--${size}`, ...extra.filter(Boolean)].join(' ');
 }
 
+/** 卡面的無障礙標籤：牌名、情報類別、傳遞方式；探口風與布告另外列出各身分的動作 */
+export function cardLabel(locale: Locale, def: CardDef): string {
+  const t = CONTENT_TEXT[locale];
+  const names = intelNames(locale, def.intel.classes, def.intel.mode, null, []);
+  const parts = [t.actions[def.action].name, names.cls, names.mode];
+  if (def.identityTable) {
+    const table = def.identityTable.byFaction;
+    parts.push(FACTION_ORDER.map((f) => `${t.factions[f].name}：${t.identityActions[table[f]]}`).join(locale === 'en' ? '; ' : '；'));
+  }
+  return parts.join(locale === 'en' ? ', ' : '，');
+}
+
+/** 圖騰區的幾何：一般牌圖騰置中；帶身分動作表的牌圖騰靠左（精簡版靠上），讓出空間放三列身分動作 */
+interface TotemGeo {
+  cx: number;
+  cy: number;
+  medR: number;
+  scale: number;
+}
+
+function totemGeo(compact: boolean, hasTable: boolean): TotemGeo {
+  if (compact) return hasTable ? { cx: 315, cy: 385, medR: 168, scale: 1.8 } : { cx: 315, cy: 440, medR: 214, scale: 2.4 };
+  return hasTable ? { cx: 190, cy: 268, medR: 108, scale: 1.05 } : { cx: 315, cy: 268, medR: 124, scale: 1.3 };
+}
+
 export function CardFace(props: {
   token: string;
   ruleset: RulesetKey;
@@ -461,26 +406,39 @@ export function CardFace(props: {
 
   const def = cardDef(token);
   const t = CONTENT_TEXT[locale];
-  const action = t.actions[def.action];
-  const timing = ACTION_TIMING[ruleset][def.action];
-  const isMain = timing === 'main';
-  const timingName = isMain ? t.timing.main : t.timing.response;
-  const timingTitle = isMain ? timingName : `${timingName}：${(timing as string[]).map((pt) => t.points[pt as keyof typeof t.points]).join('、')}`;
+  const action = actionText(locale, ruleset, def.action);
+  const spec = specFor(ruleset, def.action);
+  const hasMain = !!spec?.timing.includes('main');
+  const points = spec ? RESPONSE_SLOTS.filter((pt) => spec.timing.includes(pt)) : [];
   const names = intelNames(locale, def.intel.classes, def.intel.mode, def.intel.mode === 'courier' ? null : def.intel.dir, def.intel.markers);
   const compact = size === 'sm';
-  const label = ariaLabel ?? [action.name, names.cls, names.mode].join(locale === 'en' ? ', ' : '，');
+  const label = ariaLabel ?? cardLabel(locale, def);
+  const table = def.identityTable?.byFaction;
 
-  const nameEm = Math.max(1, measure(action.name));
-  const nameFs = compact ? Math.min(104, 520 / nameEm) : Math.min(54, 440 / nameEm);
-  const effect = compact ? null : fitText(action.text, 546, 4, [38, 34, 31, 28]);
+  // 右上角時機徽記：出牌階段（輪到你）與回應（閃電）；都能用時並排
+  const badges: Array<{ icon: IconName; title: string }> = [];
+  if (hasMain) badges.push({ icon: 'turn', title: t.timing.main });
+  if (points.length) badges.push({ icon: 'response', title: `${t.timing.response}：${points.map((pt) => t.points[pt]).join(locale === 'en' ? ', ' : '、')}` });
+  const nameFs = nameFontSize(action.name, compact, badges.length === 2 ? 400 : 470);
+  const effect = compact ? null : layoutEffectText(action.text);
 
   const geo: BandGeo = { x: 14, y: 716, w: 602, h: 150, pad: 28, shape: 84, chip: 76, u: 1, labelFs: 38 };
   const classLabel = def.intel.classes.length === 1 ? names.cls : undefined;
 
-  const cx = 315;
-  const cyTotem = compact ? 438 : 287;
-  const totemScale = compact ? 1.9 : 1.15;
-  const medR = compact ? 214 : 130;
+  const { cx, cy: cyTotem, medR, scale: totemScale } = totemGeo(compact, !!table);
+  const panelY = compact ? 190 : 118;
+  const panelH = compact ? 500 : 300;
+
+  const chips = table
+    ? FACTION_ORDER.map((f, i) => {
+        const title = `${t.factions[f].name}：${t.identityActions[table[f]]}`;
+        return compact ? (
+          <IdentityChip key={f} x={50 + i * 180} y={598} w={170} h={70} faction={f} action={table[f]} title={title} />
+        ) : (
+          <IdentityChip key={f} x={348} y={132 + i * 100} w={230} h={72} faction={f} action={table[f]} title={title} />
+        );
+      })
+    : null;
 
   const svg = (
     <svg className="fa-card__art" viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" aria-hidden="true" focusable="false">
@@ -489,7 +447,7 @@ export function CardFace(props: {
           <path d={FRAME} />
         </clipPath>
         <clipPath id={u('panel')}>
-          <rect x={40} y={compact ? 190 : 118} width={550} height={compact ? 500 : 338} />
+          <rect x={40} y={panelY} width={550} height={panelH} />
         </clipPath>
         <pattern id={u('stripe')} width={26} height={26} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width={11} height={26} fill="var(--ink-950)" fillOpacity={0.42} />
@@ -511,9 +469,9 @@ export function CardFace(props: {
         <rect width={W} height={H} fill="var(--paper-50)" />
         <rect width={W} height={H} filter={ref('grain')} opacity={0.5} />
 
-        {/* 行動部分：牌名、時機、圖騰 */}
+        {/* 行動部分：牌名、時機徽記、圖騰 */}
         <text
-          x={compact ? cx : 44}
+          x={compact ? 315 : 44}
           y={compact ? 150 : 86}
           textAnchor={compact ? 'middle' : 'start'}
           fontFamily="var(--font-display)"
@@ -523,23 +481,33 @@ export function CardFace(props: {
         >
           {action.name}
         </text>
-        {!compact ? (
-          <g>
-            <title>{timingTitle}</title>
-            <circle cx={560} cy={68} r={34} fill="var(--ink-800)" stroke="var(--brass-500)" strokeWidth={3} />
-            <IconAt name={isMain ? 'turn' : 'response'} x={540} y={48} size={40} color="var(--paper-50)" sw={1.9} />
-          </g>
-        ) : null}
+        {!compact
+          ? badges.map((b, i) => {
+              const bx = 560 - i * 70;
+              return (
+                <g key={b.icon}>
+                  <title>{b.title}</title>
+                  <circle cx={bx} cy={66} r={31} fill="var(--ink-800)" stroke="var(--brass-500)" strokeWidth={3} />
+                  <IconAt name={b.icon} x={bx - 18} y={48} size={36} color="var(--paper-50)" sw={1.9} />
+                </g>
+              );
+            })
+          : null}
 
         <g clipPath={ref('panel')}>
-          <rect x={40} y={compact ? 190 : 118} width={550} height={compact ? 500 : 338} fill="var(--paper-100)" />
+          <rect x={40} y={panelY} width={550} height={panelH} fill="var(--paper-100)" />
           <path d={sunRays(cx, cyTotem, 28, 460)} fill="var(--paper-200)" fillOpacity={0.75} />
-          <rect x={40} y={compact ? 190 : 118} width={550} height={compact ? 500 : 338} fill={ref('dots')} />
+          <rect x={40} y={panelY} width={550} height={panelH} fill={ref('dots')} />
         </g>
-        <rect x={40} y={compact ? 190 : 118} width={550} height={compact ? 500 : 338} fill="none" stroke="var(--brass-500)" strokeWidth={2.5} />
+        <rect x={40} y={panelY} width={550} height={panelH} fill="none" stroke="var(--brass-500)" strokeWidth={2.5} />
         <circle cx={cx} cy={cyTotem} r={medR} fill="var(--paper-50)" stroke="var(--brass-500)" strokeWidth={4} />
         <circle cx={cx} cy={cyTotem} r={medR - 10} fill="none" stroke="var(--brass-500)" strokeWidth={1.5} />
-        <g transform={`translate(${cx} ${cyTotem}) scale(${totemScale})`}>{TOTEMS[def.action]}</g>
+        <g transform={`translate(${cx} ${cyTotem})`}>
+          <Totem action={def.action} scale={totemScale} />
+        </g>
+        {chips}
+
+        {effect && spec ? <TimingTrack spec={spec} points={points} t={t} y={448} /> : null}
 
         {effect ? (
           <g>
@@ -548,8 +516,8 @@ export function CardFace(props: {
             {effect.lines.map((ln, i) => (
               <text
                 key={i}
-                x={44}
-                y={522 + i * effect.fs * 1.42}
+                x={EFFECT_X}
+                y={EFFECT_TOP + i * effect.fs * EFFECT_LINE_HEIGHT}
                 fontFamily="var(--font-body)"
                 fontWeight={500}
                 fontSize={effect.fs}

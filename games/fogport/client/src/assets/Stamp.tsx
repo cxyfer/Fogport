@@ -15,17 +15,17 @@ const STAMP_TEXT: Record<Locale, Record<StampKind, StampText>> = {
   'zh-TW': {
     received: { text: '收訖', fs: 62, len: 150 },
     void: { text: '作廢', fs: 62, len: 150 },
-    eliminated: { text: '除名', fs: 62, len: 150 },
-    'knocked-out': { text: '出局', fs: 62, len: 150 },
-    secret: { text: '機密', fs: 62, len: 150 },
+    eliminated: { text: '出局', fs: 62, len: 150 },
+    'knocked-out': { text: '淘汰', fs: 62, len: 150 },
+    secret: { text: '暗線', fs: 62, len: 150 },
     winner: { text: '勝利', fs: 62, len: 150 },
   },
   en: {
     received: { text: 'RECEIVED', fs: 40, len: 184 },
     void: { text: 'VOID', fs: 58, len: 150 },
-    eliminated: { text: 'STRUCK OFF', fs: 38, len: 188 },
-    'knocked-out': { text: 'OUT', fs: 62, len: 120 },
-    secret: { text: 'CONFIDENTIAL', fs: 31, len: 190 },
+    eliminated: { text: 'ELIMINATED', fs: 38, len: 188 },
+    'knocked-out': { text: 'KNOCKED OUT', fs: 36, len: 190 },
+    secret: { text: 'COVERT', fs: 48, len: 160 },
     winner: { text: 'VICTORY', fs: 44, len: 170 },
   },
 };

@@ -290,6 +290,90 @@ describe('WebSocket 與對局', () => {
   });
 });
 
+describe('玩家性別（P-ID-11、P-REC-06）', () => {
+  it('訪客可以設定、清除；非法值與未知欄位被拒絕；暱稱失敗時性別不變', async () => {
+    const { base } = await boot();
+    const c = new Client(base);
+    const guest = (await c.req('POST', '/api/session', {})).json.user;
+    // 預設未填
+    expect(guest).toMatchObject({ kind: 'guest', gender: null });
+    expect((await c.req('PATCH', '/api/me', { gender: 'female' })).json.user).toMatchObject({ id: guest.id, name: guest.name, gender: 'female' });
+    expect((await c.req('GET', '/api/me')).json.user.gender).toBe('female');
+    expect((await c.req('POST', '/api/session', {})).json.user.gender).toBe('female');
+    expect((await c.req('PATCH', '/api/me', { gender: 'male' })).json.user.gender).toBe('male');
+    // 只改暱稱不動性別；兩個一起改
+    expect((await c.req('PATCH', '/api/me', { name: '霧港偵探' })).json.user).toMatchObject({ name: '霧港偵探', gender: 'male' });
+    expect((await c.req('PATCH', '/api/me', { name: '另一個名字', gender: 'female' })).json.user).toMatchObject({ name: '另一個名字', gender: 'female' });
+    // 暱稱不合法：整個請求失敗，性別維持原值
+    const bad = await c.req('PATCH', '/api/me', { name: 'admin', gender: 'male' });
+    expect(bad.json.error).toBe('nickname-reserved');
+    expect((await c.req('GET', '/api/me')).json.user.gender).toBe('female');
+    // 非法值、空物件、未知欄位、錯誤型別
+    for (const body of [{ gender: 'other' }, { gender: '' }, { gender: 'Male' }, { gender: 1 }, { gender: ['male'] }, {}, { gender: 'male', extra: 1 }]) {
+      const r = await c.req('PATCH', '/api/me', body);
+      expect({ body, status: r.status, error: r.json.error }).toEqual({ body, status: 400, error: 'bad-request' });
+    }
+    expect((await c.req('GET', '/api/me')).json.user.gender).toBe('female');
+    // null 清除
+    expect((await c.req('PATCH', '/api/me', { gender: null })).json.user.gender).toBeNull();
+    // 沒有 session、Origin 不對
+    expect((await new Client(base).req('PATCH', '/api/me', { gender: 'male' })).status).toBe(401);
+    expect((await c.req('PATCH', '/api/me', { gender: 'male' }, 'https://evil.example')).status).toBe(403);
+  });
+
+  it('訪客升級為會員後保留；公開個人頁、排行榜、房間與對局座位都不含性別', async () => {
+    const { base, port, mailer } = await boot();
+    const c = new Client(base);
+    const guest = (await c.req('POST', '/api/session', {})).json.user;
+    await c.req('PATCH', '/api/me', { gender: 'female' });
+    const reg = await c.req('POST', '/api/auth/register', { email: 'ann@example.com', password: 'correct horse' });
+    expect(reg.json.user).toMatchObject({ id: guest.id, kind: 'member', gender: 'female' });
+    await c.req('POST', '/api/auth/verify', { token: mailer.token() });
+
+    const profile = await c.req('GET', `/api/users/${guest.id}`);
+    expect(profile.status).toBe(200);
+    expect(JSON.stringify(profile.json)).not.toMatch(/gender|female/);
+    expect(JSON.stringify((await c.req('GET', '/api/leaderboard?gameId=fogport')).json)).not.toMatch(/gender|female/);
+
+    const room = (await c.req('POST', '/api/rooms', { settings })).json;
+    const s = await Socket.open(port, c.cookie);
+    await s.wait('welcome');
+    s.send({ type: 'room.join', roomId: room.roomId });
+    await s.wait('room.state', (m) => m.room.seats[0]!.user?.id === guest.id);
+    s.send({ type: 'room.start', roomId: room.roomId });
+    const first = await s.wait('view');
+    // welcome、room.state 與 view 的座位資訊都沒有性別欄位；遊戲內容（view.view）由遊戲自己決定怎麼公開，平台不放
+    for (const m of s.msgs) expect(JSON.stringify(m.type === 'view' ? { seats: m.seats, presence: m.presence } : m)).not.toMatch(/gender|female/);
+    expect(first.seats.length).toBeGreaterThan(0);
+    s.close();
+  });
+
+  it('對局開始時快照；開局後改設定不影響，賽後重播 API 提供同一份快照', async () => {
+    const { server, base, port } = await boot();
+    const c = new Client(base);
+    await c.req('POST', '/api/session', {});
+    await c.req('PATCH', '/api/me', { gender: 'female' });
+    const room = (await c.req('POST', '/api/rooms', { settings })).json;
+    const s = await Socket.open(port, c.cookie);
+    await s.wait('welcome');
+    s.send({ type: 'room.join', roomId: room.roomId });
+    await s.wait('room.state');
+    s.send({ type: 'room.start', roomId: room.roomId });
+    const v = await s.wait('view');
+    // 開局後才改成男：這一局仍然是女
+    await c.req('PATCH', '/api/me', { gender: 'male' });
+    // 進行中拿不到重播；中止對局（與結束一樣可以重播）之後才提供
+    expect((await c.req('GET', `/api/matches/${v.matchId}/replay`)).status).toBe(404);
+    await server.ctx.matches.get(v.matchId)!.abort('test');
+    const replay = await c.req('GET', `/api/matches/${v.matchId}/replay`);
+    expect(replay.status).toBe(200);
+    // 3 個座位：真人（女）＋ 2 個電腦
+    expect(replay.json.seatInit).toEqual([{ gender: 'female' }, { gender: null }, { gender: null }]);
+    expect(JSON.stringify(replay.json.seats)).not.toMatch(/gender|female/);
+    s.close();
+  });
+});
+
 describe('bot worker pool（P-BOT-01）', () => {
   it('在 worker thread 裡算出合法指令', async () => {
     // 沒有 GAMES_DIR 的非 production 環境：worker 用 workspace 內的遊戲原始碼

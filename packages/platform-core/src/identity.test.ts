@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { IdentityError, validateNickname } from './identity';
+import { IdentityError, publicUser, validateNickname } from './identity';
 import { computeRatings, displayScore, DEFAULT_MU, DEFAULT_SIGMA, nextSeason, seasonReset } from './rating';
 import { world } from './testkit';
 import { sha256 } from './util';
@@ -42,6 +42,40 @@ describe('帳號與身分（P-ID）', () => {
     expect(validateNickname('霧港偵探', ['fogport', '霧港'])).toEqual({ ok: true, name: '霧港偵探' });
     expect(validateNickname('xfuckx')).toMatchObject({ ok: false, code: 'nickname-blocked' });
     expect(validateNickname('<script>')).toMatchObject({ ok: false });
+  });
+
+  it('性別（選填）：預設未填，訪客可設定與清除，升級為會員後保留，不出現在公開資料（P-ID-11）', async () => {
+    const w = await world();
+    const g = await w.identity.createGuest();
+    expect(g.gender).toBeNull();
+    expect((await w.identity.me(g)).user.gender).toBeNull();
+    const set = await w.identity.setGender(g.id, 'female');
+    expect(set.gender).toBe('female');
+    expect((await w.identity.me(set)).user.gender).toBe('female');
+    // 公開形狀不含性別：房間座位、歡迎訊息用的 UserPublic 只有 id、name、kind
+    expect(publicUser(set)).toEqual({ id: g.id, name: g.display_name, kind: 'guest' });
+    // 只改暱稱不會動到性別
+    expect((await w.identity.rename(g.id, '霧港偵探')).gender).toBe('female');
+    // 訪客綁定憑證升級為會員，user id 不變，性別保留
+    await w.identity.register(set, 'ann@example.com', 'correct horse');
+    const member = await w.db.selectFrom('users').selectAll().where('id', '=', g.id).executeTakeFirstOrThrow();
+    expect(member).toMatchObject({ kind: 'member', gender: 'female' });
+    expect((await w.identity.setGender(g.id, null)).gender).toBeNull();
+  });
+
+  it('gendersOf：回傳目前的設定，未填與不存在的使用者都是 null', async () => {
+    const w = await world();
+    const [a, b, c] = [await w.identity.createGuest(), await w.identity.createGuest(), await w.identity.createGuest()];
+    await w.identity.setGender(a.id, 'male');
+    await w.identity.setGender(b.id, 'female');
+    const m = await w.identity.gendersOf([a.id, b.id, c.id, 'ghost']);
+    expect([...m]).toEqual([
+      [a.id, 'male'],
+      [b.id, 'female'],
+      [c.id, null],
+      ['ghost', null],
+    ]);
+    expect((await w.identity.gendersOf([])).size).toBe(0);
   });
 
   it('Email：註冊綁到目前的訪客、驗證後才算會員資格；登入錯誤不洩漏帳號是否存在（P-ID-04、P-ID-05）', async () => {

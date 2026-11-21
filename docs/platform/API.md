@@ -29,8 +29,8 @@
 | 方法 | 路徑 | Body | 說明 |
 |---|---|---|---|
 | POST | `/api/session` | `{}` | 有 session 就回目前使用者；沒有就建立訪客並設 cookie（D-PLAT-21） |
-| GET | `/api/me` | | `MeResponse` |
-| PATCH | `/api/me` | `{ name }` | 改暱稱（2–16 字、保留字與屏蔽字檢查，D-PLAT-17） |
+| GET | `/api/me` | | `MeResponse`；`user.gender` 是本人的性別設定（`'male' \| 'female' \| null`），只有本人看得到，`UserPublic`（房間座位、`welcome`）、`/api/users/:id`、排行榜都不含性別（P-ID-11） |
+| PATCH | `/api/me` | `{ name?, gender? }`（至少一個） | 改暱稱（2–16 字、保留字與屏蔽字檢查，D-PLAT-17）與（或）性別：`gender` 為 `'male'`、`'female'`，`null` 表示清除，其他值回 400 `bad-request`；沒給的欄位維持原值，暱稱不合法時整個請求失敗、性別也不變。訪客也能用（P-ID-11） |
 | POST | `/api/auth/register` | `{ email, password }` | 把 Email＋密碼綁定到**目前的訪客帳號**，戰績保留；寄驗證信；輪換 session |
 | POST | `/api/auth/login` | `{ email, password }` | 連續失敗會逐步增加延遲；輪換 session |
 | POST | `/api/auth/logout` | `{}` | 刪除目前 session |
@@ -51,7 +51,7 @@
 | GET | `/api/rooms/by-code/:code` | 6 碼邀請碼 → `{ roomId }` |
 | GET | `/api/leaderboard?gameId=&family=&season=` | `{ gameId, families, family, seasons, season, rows: LeaderboardRow[] }`（`seasons` 每項為 `{ id, name, active }`）；只列已完成定級的玩家 |
 | GET | `/api/users/:id` | `ProfileResponse`：總戰績、各陣營／人物、各排行榜分數、最近對局 |
-| GET | `/api/matches/:id/replay` | `ReplayResponse`：seed（base64）＋指令日誌；**只有結束或中止的對局**才提供（P-REC-02） |
+| GET | `/api/matches/:id/replay` | `ReplayResponse`：seed（base64）＋指令日誌＋`seatInit`（開局時的座位快照，`[{ gender }]`，重算時要原樣傳給 `GameModule.setup` 的第 5 個參數，P-REC-06）；**只有結束或中止的對局**才提供（P-REC-02）。`seats`（公開座位資訊）不含性別 |
 | POST | `/api/reports` | `{ targetUserId, matchId?, messageId?, reason }` |
 
 ### 管理（P-ADM，需要 admin）
@@ -99,7 +99,7 @@
 | `room.state` | 房間完整狀態（座位、準備、觀戰者、設定、`blockedKey`、上一局 id） |
 | `room.closed` | 房間對你關閉，`reason`：`left`（自己離開）、`kicked`、`host-left`（房主離開而且沒有其他真人可接手）、`empty`、`idle` |
 | `queue.state` | 配對狀態（`queued, gameId?, rulesetId?, ranked?, since?`） |
-| `view` | 這個觀看者的完整視角：`matchId`、`roomId`、`gameId`、`rulesVersion`、`rulesetId`、`version`、`viewer`（`{ kind: 'seat', seat }` 或 `{ kind: 'spectator' }`）、`view`（已遮蔽）、`pending`（`PendingPublic[]`）、`deadlines`、`banks`、`queued`、`autopass`、`presence`、`seats`（`MatchSeatPublic[]`）、`status`。合法指令由用戶端自己用同一個規則版本的 `GameModule.legal(view, seat)` 算（D-PLAT-14、D-PLAT-35） |
+| `view` | 這個觀看者的完整視角：`matchId`、`roomId`、`gameId`、`rulesVersion`、`rulesetId`、`version`、`viewer`（`{ kind: 'seat', seat }` 或 `{ kind: 'spectator' }`）、`view`（已遮蔽）、`pending`（`PendingPublic[]`）、`deadlines`、`banks`、`queued`、`autopass`、`presence`、`seats`（`MatchSeatPublic[]`，只有座位、名稱、使用者 id、電腦等級，不含性別）、`status`。合法指令由用戶端自己用同一個規則版本的 `GameModule.legal(view, seat)` 算（D-PLAT-14、D-PLAT-35） |
 | `events` | `fromVersion → toVersion` 之間、已依視角遮蔽的事件；永遠在對應的 `view` **之前**送出 |
 | `ack` | 指令已 commit，`version` 是新版本 |
 | `queued` | 回應窗口內的提交已收到，等窗口關閉才一起結算（D-PLAT-01） |

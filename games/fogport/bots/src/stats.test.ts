@@ -18,7 +18,7 @@ function seat(i: number, faction: string, win: boolean, over: Partial<SimSeat> =
     win,
     eliminated: false,
     character: 'h01',
-    mission: 'open3',
+    mission: 'c02.brisk',
     missionMet: false,
     trueWinMet: false,
     ...over,
@@ -75,17 +75,17 @@ describe('模擬統計', () => {
 
   it('機密任務統計只看游離者座位，並標出 true6 同時達成', () => {
     const rs = [
-      game([seat(0, 'tide', false), seat(1, 'drifter', true, { mission: 'open3', missionMet: true, trueWinMet: true })]),
-      game([seat(0, 'tide', false), seat(1, 'drifter', false, { mission: 'open3' })]),
-      game([seat(0, 'tide', true, { mission: 'mixed' }), seat(1, 'drifter', false, { mission: 'mixed' })]),
+      game([seat(0, 'tide', false), seat(1, 'drifter', true, { mission: 'c02.brisk', missionMet: true, trueWinMet: true })]),
+      game([seat(0, 'tide', false), seat(1, 'drifter', false, { mission: 'c02.brisk' })]),
+      game([seat(0, 'tide', true, { mission: 'c13.brisk' }), seat(1, 'drifter', false, { mission: 'c13.brisk' })]),
     ];
     const rows = missionStats(rs);
-    expect(rows.find((r) => r.mission === 'open3')).toMatchObject({ picks: 2, wins: 1, trueWin: 1 });
-    expect(rows.find((r) => r.mission === 'mixed')).toMatchObject({ picks: 1, wins: 0 });
+    expect(rows.find((r) => r.mission === 'c02.brisk')).toMatchObject({ picks: 2, wins: 1, trueWin: 1 });
+    expect(rows.find((r) => r.mission === 'c13.brisk')).toMatchObject({ picks: 1, wins: 0 });
     const byN = missionStatsByN(rs);
     expect([...byN.keys()]).toEqual([2]);
     const text = renderMissionStats('x', rows, byN).join('\n');
-    expect(text).toContain('open3');
+    expect(text).toContain('c02.brisk');
     expect(text).toContain('極端偏高');
   });
 

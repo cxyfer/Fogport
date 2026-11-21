@@ -234,7 +234,24 @@ const m0001: Migration = {
   },
 };
 
-const MIGRATIONS: Record<string, Migration> = { '0001_init': m0001 };
+/**
+ * 玩家性別（選填，P-ID-11、P-REC-06）：
+ * - users.gender：目前的設定，訪客與會員都存在這一欄（訪客升級為會員時 user id 不變，所以會保留）
+ * - match_seats.gender：開局時的快照，重播與狀態重建都只讀這一欄，之後改設定不影響已開始的對局
+ * 兩欄都可為 null（未填、電腦座位、舊對局）。
+ */
+const m0002: Migration = {
+  async up(db: Kysely<any>) {
+    await db.schema.alterTable('users').addColumn('gender', 'text').execute();
+    await db.schema.alterTable('match_seats').addColumn('gender', 'text').execute();
+  },
+  async down(db: Kysely<any>) {
+    await db.schema.alterTable('match_seats').dropColumn('gender').execute();
+    await db.schema.alterTable('users').dropColumn('gender').execute();
+  },
+};
+
+export const MIGRATIONS: Record<string, Migration> = { '0001_init': m0001, '0002_gender': m0002 };
 
 class InlineProvider implements MigrationProvider {
   async getMigrations() {

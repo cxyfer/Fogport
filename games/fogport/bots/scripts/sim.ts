@@ -129,7 +129,7 @@ async function main() {
   if (offset) flags.push(`--offset ${offset}`);
   if (seatsArg) flags.push(`--seats ${seatsArg}`);
   say(`- 產生方式：\`pnpm sim -- ${flags.join(' ')}\``);
-  say(`- 規則版本：fogport rulesVersion 1；牌庫與人物見 \`docs/games/fogport/CONTENT.md\``);
+  say(`- 規則版本：fogport rulesVersion 2；牌庫與人物見 \`docs/games/fogport/CONTENT.md\``);
   say(`- 電腦等級：${levelMode === 'mix' ? '每個座位隨機初級或中級' : levelMode}`);
   say(
     `- 種子與人數：第 g 局（g 從 ${offset} 起算）的 seed＝輕快 1,000,000＋g／經典 2,000,000＋g；` +

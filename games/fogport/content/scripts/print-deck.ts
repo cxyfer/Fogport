@@ -1,4 +1,5 @@
-import { DECKS, type RulesetKey } from '../src';
+import { DECKS } from '../src/cards';
+import type { RulesetKey } from '../src/types';
 
 // 列印牌庫組成，用來檢查配比（CONTENT.md §3）
 for (const key of Object.keys(DECKS) as RulesetKey[]) {
@@ -11,10 +12,11 @@ for (const key of Object.keys(DECKS) as RulesetKey[]) {
   console.log(`== ${key} (${deck.length})`);
   console.log('action', by((c) => c.action));
   console.log('class', by((c) => c.intel.classes.join('+')));
-  console.log('mode', by((c) => c.intel.mode));
+  console.log('mode', by((c) => (c.intel.anyMode ? 'any' : c.intel.mode)));
   console.log('dir', by((c) => c.intel.dir));
   console.log('marker', by((c) => c.intel.markers.join('+') || '-'));
-  console.log('mode×class', by((c) => `${c.intel.mode}/${c.intel.classes.join('+')}`));
+  console.log('mode×class', by((c) => `${c.intel.anyMode ? 'any' : c.intel.mode}/${c.intel.classes.join('+')}`));
   if (process.argv.includes('--list'))
-    for (const c of deck) console.log(c.token, c.action, c.intel.classes.join('+'), c.intel.mode, c.intel.dir, c.intel.markers.join(','));
+    for (const c of deck)
+      console.log(c.token, c.action, c.intel.classes.join('+'), c.intel.anyMode ? 'any' : c.intel.mode, c.intel.dir, c.intel.markers.join(','));
 }

@@ -1,6 +1,7 @@
 import type { MeResponse, ProfileResponse } from '@platform/protocol';
 import { Badge, Button, Field, Panel, TextInput } from '@platform/ui-kit';
 import { useEffect, useState } from 'react';
+import { GenderField } from '../components/GenderField';
 import { formatGameStat } from '../games';
 import { useLocale, useT } from '../i18n';
 import { ApiError, api } from '../lib/http';
@@ -178,6 +179,7 @@ function AccountPanel({ me }: { me: MeResponse['user'] }) {
           {t('common.save')}
         </Button>
       </form>
+      <GenderField />
       <ul className="cred-list">
         {config.oauth.google && (
           <li>

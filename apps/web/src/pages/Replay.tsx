@@ -50,7 +50,8 @@ export function Replay({ matchId }: { matchId: string }) {
   const frames = useMemo<Frame[] | null>(() => {
     if (!data || data === 'missing' || !rules || !versionOk) return null;
     const out: Frame[] = [];
-    let s = rules.setup(data.rulesetId, data.options, data.seatCount, fromBase64(data.seed));
+    // seatInit 是開局時的座位快照，和伺服器 setup 用同一份，才能重算出一樣的結果（P-REC-06）
+    let s = rules.setup(data.rulesetId, data.options, data.seatCount, fromBase64(data.seed), data.seatInit);
     out.push({ state: s, events: [] });
     for (const c of data.commands) {
       const r = rules.apply(s, c.seat, c.payload);

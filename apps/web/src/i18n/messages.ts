@@ -233,6 +233,13 @@ const zh: Messages = {
   'profile.notFound': '找不到這位玩家',
   'profile.status.aborted': '中止',
 
+  'gender.label': '性別（選填）',
+  'gender.none': '不指定',
+  'gender.male': '男',
+  'gender.female': '女',
+  'gender.hint': '只用於部分遊戲的人物技能判定，同桌玩家可見（含賽後重播）；不會顯示在個人頁或排行榜，也不影響配對。可隨時修改，開局時以當下的設定為準，進行中的對局不受影響。',
+  'gender.saved': '已儲存性別設定',
+
   'replay.title': '對局重播',
   'replay.viewer': '視角',
   'replay.omniscient': '全知',
@@ -593,6 +600,13 @@ const en: Messages = {
   'profile.boundOk': '{provider} linked',
   'profile.notFound': 'Player not found',
   'profile.status.aborted': 'Aborted',
+
+  'gender.label': 'Gender (optional)',
+  'gender.none': 'Not specified',
+  'gender.male': 'Male',
+  'gender.female': 'Female',
+  'gender.hint': 'Used only for character abilities in some games. Visible to players at your table (including in the post-game replay); never shown on your profile or leaderboards, and it does not affect matchmaking. You can change it any time; a match uses the setting at the moment it starts, so games in progress are not affected.',
+  'gender.saved': 'Gender preference saved',
 
   'replay.title': 'Match replay',
   'replay.viewer': 'View as',

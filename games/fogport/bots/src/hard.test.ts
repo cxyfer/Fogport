@@ -1,32 +1,64 @@
-import { DECKS } from '@fogport/content';
-import { fogport } from '@fogport/rules';
-import { describe, expect, it } from 'vitest';
+import { DECKS, type CardDef } from '@fogport/content';
+import { fogport, type AreaEntry, type FState } from '@fogport/rules';
+import { canonical, rngFromInt, seatViewer } from '@platform/game-sdk';
 import { seedBytes } from '@platform/game-sdk/testing';
-import { evaluate } from './hard';
+import { describe, expect, it } from 'vitest';
+import { evaluate, hard } from './hard';
+
+const hasClass = (c: CardDef, cls: string) => (c.intel.classes as string[]).includes(cls);
+
+const amber = DECKS.classic.filter((c) => hasClass(c, 'amber')).map((c) => c.token);
+
+const area = (cards: string[], sender = 2): AreaEntry[] =>
+  cards.map((card, i) => ({ card, mode: 'open', origin: sender, sender, via: 'xmit', cause: null, turn: 1 + i }));
+
+function base(): FState {
+  const s = fogport.setup('fogport/classic@1', {}, 5, seedBytes(6));
+  for (let i = 0; i < 5; i++) {
+    s.players[i]!.identity = { token: `i${i}`, faction: i === 0 ? 'tide' : i === 2 ? 'amber' : i === 4 ? 'tide' : 'amber' };
+    s.players[i]!.character = 'c07';
+    s.players[i]!.faceUp = true;
+    s.players[i]!.charPublic = true;
+    s.players[i]!.area = [];
+  }
+  return s;
+}
 
 describe('高級電腦的局面評估', () => {
-  it('組織成員的評估會把其他游離者的任務進度算成威脅', () => {
-    const mk = (n: number) => {
-      const s = fogport.setup('fogport/classic@1', {}, 5, seedBytes(6));
-      const f = ['tide', 'drifter', 'amber', 'tide', 'amber'] as const;
-      for (let i = 0; i < 5; i++) {
-        s.players[i]!.identity = { token: `i${i}`, faction: f[i]! };
-        s.players[i]!.character = i === 1 ? 'h14' : 'h16';
-      }
-      const cs = DECKS.classic.filter((c) => c.intel.mode === 'courier');
-      s.players[1]!.area = cs.slice(0, n).map((c, i) => ({ card: c.token, mode: 'courier' as const, origin: 2 + i, sender: 2 + i }));
-      return s;
-    };
-    expect(evaluate(mk(2), 0)).toBeLessThan(evaluate(mk(0), 0));
-    // 對游離者自己：另一名游離者領先時，自己的評估也會下降
-    const two = mk(0);
-    two.players[2]!.identity.faction = 'drifter';
-    two.players[2]!.character = 'h14';
-    const lead = mk(0);
-    lead.players[2]!.identity.faction = 'drifter';
-    lead.players[2]!.character = 'h14';
-    const cs = DECKS.classic.filter((c) => c.intel.mode === 'courier');
-    lead.players[2]!.area = cs.slice(0, 2).map((c, i) => ({ card: c.token, mode: 'courier' as const, origin: 3, sender: 3 + i }));
-    expect(evaluate(lead, 1)).toBeLessThan(evaluate(two, 1));
+  it('敵方組織湊到自己的情報時，我方評估下降', () => {
+    const zero = base();
+    const two = base();
+    two.players[2]!.area = area(amber.slice(0, 2));
+    expect(evaluate(two, 0)).toBeLessThan(evaluate(zero, 0));
+  });
+
+  it('游離者自己的任務進度會提高評估，且會考慮其他游離者', () => {
+    const zero = base();
+    const two = base();
+    for (const s of [zero, two]) {
+      s.players[0]!.identity = { token: 'i0', faction: 'drifter' };
+      s.players[0]!.character = 'c02';
+      s.players[0]!.charPublic = true;
+    }
+    two.players[0]!.area = area(amber.slice(0, 2), 0);
+    expect(evaluate(two, 0)).toBeGreaterThan(evaluate(zero, 0));
+
+    const rival = base();
+    rival.players[0]!.identity = { token: 'i0', faction: 'drifter' };
+    rival.players[0]!.character = 'c02';
+    rival.players[0]!.charPublic = true;
+    rival.players[3]!.identity = { token: 'i3', faction: 'drifter' };
+    rival.players[3]!.character = 'c02';
+    rival.players[3]!.charPublic = true;
+    rival.players[3]!.area = area(amber.slice(0, 2), 3);
+    expect(evaluate(rival, 0)).toBeLessThan(evaluate(zero, 0));
+  });
+
+  it('高級策略在任何決策都回傳合法指令', () => {
+    const s = fogport.setup('fogport/brisk@1', {}, 3, seedBytes(9));
+    const v = fogport.view(s, seatViewer(0));
+    const legal = fogport.legal(v, 0);
+    const cmd = hard.decide({ view: v, seat: 0, legal, budgetMs: 5, rng: rngFromInt(3) });
+    expect(legal.some((c) => canonical(c) === canonical(cmd))).toBe(true);
   });
 });

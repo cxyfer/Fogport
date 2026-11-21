@@ -1,4 +1,4 @@
-import type { BotLevel } from '@platform/game-sdk';
+import type { BotLevel, Gender } from '@platform/game-sdk';
 import type { RoomSeatState, RoomSettings, RoomState, RoomSummary, ServerMsg, UserPublic } from '@platform/protocol';
 import { QUICK_PHRASES, roomSettings } from '@platform/protocol';
 import type { Db } from './db/schema';
@@ -362,13 +362,15 @@ export class Lobby {
       if (!approved.includes(ruleset.family)) throw new LobbyError('ranked-ruleset');
       for (const s of humans) if (!(await this.d.identity.isVerifiedMember(s.userId!))) throw new LobbyError('ranked-requires-member');
     }
+    // 開局當下快照每位真人的性別（P-REC-06）；之後玩家改設定不影響這一局，電腦座位為 null
+    const genders = await this.d.identity.gendersOf(humans.map((s) => s.userId!));
     // 依座位順序組成對局：空位由電腦補上，沒有補位就略過空位
-    const seats: Array<{ userId: string | null; bot: BotLevel | null; name: string }> = [];
+    const seats: Array<{ userId: string | null; bot: BotLevel | null; name: string; gender: Gender | null }> = [];
     let botN = 0;
     for (const s of r.seats) {
-      if (s.userId) seats.push({ userId: s.userId, bot: null, name: r.members.get(s.userId)?.user.name ?? '?' });
-      else if (s.bot) seats.push({ userId: null, bot: s.bot, name: `bot-${++botN}` });
-      else if (r.settings.botFill) seats.push({ userId: null, bot: r.settings.botFill, name: `bot-${++botN}` });
+      if (s.userId) seats.push({ userId: s.userId, bot: null, name: r.members.get(s.userId)?.user.name ?? '?', gender: genders.get(s.userId) ?? null });
+      else if (s.bot) seats.push({ userId: null, bot: s.bot, name: `bot-${++botN}`, gender: null });
+      else if (r.settings.botFill) seats.push({ userId: null, bot: r.settings.botFill, name: `bot-${++botN}`, gender: null });
     }
     if (seats.length < ruleset.seats.min) throw new LobbyError('start-not-enough');
     const m = await this.d.matches.create({

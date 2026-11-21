@@ -1,7 +1,7 @@
 # 遊戲模組合約（GameModule）
 
 - 狀態：草案 v0.1（待確認）
-- 更新：2026-11-14
+- 更新：2026-11-21
 - 相關文件：`docs/platform/SPEC.md`、ADR-0002
 
 ## 1. 責任分工
@@ -23,6 +23,12 @@ type Viewer =
   | { kind: 'seat'; seat: SeatId }
   | { kind: 'spectator' }
   | { kind: 'omniscient' };                  // 只用於賽後重播和測試
+
+type Gender = 'male' | 'female';
+
+interface SeatInit {                         // 開局時每個座位的初始資訊（P-REC-06）
+  gender: Gender | null;                     // 玩家選填的性別；電腦座位與未填為 null
+}
 
 interface RulesetDef {
   id: string;                                // 例如 'fogport/brisk@1'
@@ -67,7 +73,7 @@ interface GameModule<S, C, V, E> {
   rulesets: RulesetDef[];
   commandSchema: ZodType<C>;
 
-  setup(rulesetId: string, options: unknown, seatCount: number, seed: Uint8Array): S;
+  setup(rulesetId: string, options: unknown, seatCount: number, seed: Uint8Array, seats?: SeatInit[]): S;
   pending(s: S): Pending[];
   apply(s: S, seat: SeatId, cmd: C): ApplyResult<S, E>;
   view(s: S, viewer: Viewer): V;
@@ -81,6 +87,10 @@ interface GameModule<S, C, V, E> {
 }
 ```
 
+- `setup` 的第 5 個參數 `seats` 是**選用**的，長度等於 `seatCount`，`seats[i]` 對應座位 `i`。平台在開局時把玩家的性別（P-ID-11）快照下來傳入；伺服器恢復、賽後重播與測試重算也必須傳入**同一份**快照，所以它和 `seed` 一樣屬於 SDK-INV-02 的輸入：`setup` 的結果只能由（規則組、選項、座位數、seed、seats）決定。
+  - 不需要性別的遊戲不用改：忽略第 5 個參數即可，既有模組與測試照常運作；沒有傳入（舊呼叫端、測試）時當作全部座位未填。
+  - 性別只供「部分人物技能的判定」之類的規則使用。哪些資訊要公開、對誰公開由遊戲自己在 `view`／`redact` 決定，平台不會把性別放進任何訊息，公開座位資訊（`TableSeat`、`MatchSeatPublic`）也沒有這個欄位。
+  - 要把性別當作隱藏資訊時，用 `hiddenFacts` 列出，測試工具會比對 `view` 與 `redact`（SDK-INV-06）。
 - `legal` 刻意只吃 view：合法動作只能根據行動者看得到的資訊決定，這樣從結構上就不可能因為合法性判斷洩漏隱藏資訊，電腦和前端也能直接用同一個函式。
 - `pending(s)` 在回應窗口期間讓所有相關待回應項目共用同一個 `windowId`（`D-SDK-02`），平台藉此區分同一窗口與新窗口並套用最短持續時間。
 - `hiddenFacts(s)` 回傳 `HiddenFact[]`（`{ id, token, visibleTo }`，`D-SDK-01`），供測試工具比對 `view` 與 `redact` 輸出。
@@ -91,7 +101,7 @@ interface GameModule<S, C, V, E> {
 | ID | 不變式 |
 |---|---|
 | SDK-INV-01 | 純函式：`apply`、`view`、`redact`、`pending`、`legal` 不讀時間、亂數、I/O，也不修改輸入（`D-SDK-05`） |
-| SDK-INV-02 | 確定性：相同的（規則組、選項、座位數、seed、指令序列）一定得到相同的 state hash |
+| SDK-INV-02 | 確定性：相同的（規則組、選項、座位數、seed、座位快照 `seats`、指令序列）一定得到相同的 state hash |
 | SDK-INV-03 | 可序列化：state 只能由 plain object、陣列、字串、有限數字、布林、null 組成，經過 JSON 往返後內容不變（`D-SDK-06`） |
 | SDK-INV-04 | `legal(view(s, seat), seat)` 裡的每個指令，`apply` 都必定成功；隨機產生的非法指令，`apply` 都必定失敗 |
 | SDK-INV-05 | `onTimeout` 產生的指令一定在 `legal` 裡 |
@@ -171,10 +181,10 @@ interface TableProps<V = unknown, C = unknown, E = unknown> {
 
 | 工具 | 用途 |
 |---|---|
-| `runScenario` | 規則 fixture：給定規則組、seed、可選的初始牌序、指令序列，比對事件與 view |
-| `fuzz` | 大量隨機對局，自動檢查 SDK-INV-01～08 |
+| `runScenario` | 規則 fixture：給定規則組、seed、可選的座位快照 `seats`、可選的初始牌序、指令序列，比對事件與 view |
+| `fuzz` | 大量隨機對局，自動檢查 SDK-INV-01～08；選項 `seats: ({ seatCount, rng }) => SeatInit[]` 可以讓每局隨機指定性別，`setup` 與重播（SDK-INV-02）用同一份 |
 | `checkRedaction` | 針對單一 state 檢查所有 viewer 的輸出 |
-| `replay` | 用 seed 和指令日誌重建任一版本的 state |
+| `replay` | 用 seed、座位快照 `seats` 和指令日誌重建任一版本的 state（`MatchSpec.seats`，省略時不傳給 `setup`） |
 
 Fixture 編號格式為 `R-<領域>-<序號>`，對應 RULES.md 的條目。
 

@@ -1,6 +1,18 @@
-import { CHARACTERS, characterDef, type IntelClass, type MissionId, type Mode, type RulesetKey } from '@fogport/content';
-import { PARAMS, counts, type AreaEntry, type FView } from '@fogport/rules';
+import {
+  CHARACTERS,
+  DECKS,
+  characterDef,
+  missionOf as missionOfCharacter,
+  type IntelClass,
+  type MissionDef,
+  type Mode,
+} from '@fogport/content';
+import { counts, type AreaEntry, type ElimView, type FView, type PView } from '@fogport/rules';
 import type { SeatId } from '@platform/game-sdk';
+import { rulesProgress } from './core';
+
+// 只吃 view 的任務與情報區工具。真正的任務判定在 rules 的 missions（progress／evalSpec）；
+// 這裡負責把「假設某張情報進入情報區」「假設某人出局」套進 view，讓評估函式可以問「進度會差多少」。
 
 export interface IntelMeta {
   mode?: Mode;
@@ -21,22 +33,7 @@ export interface AreaStats {
   selfSent: number;
 }
 
-export interface PlayerSnapshot {
-  seat: SeatId;
-  alive: boolean;
-  area: AreaEntry[];
-  character: string | null;
-  elimBy: number;
-  missionMet: boolean;
-  handCount: number;
-}
-
-export function missionOf(v: FView, seat: SeatId): MissionId | null {
-  const ch = v.players[seat]?.character;
-  return ch ? characterDef(ch).mission : null;
-}
-
-export function areaStats(area: AreaEntry[], me: SeatId): AreaStats {
+export function areaStats(area: ReadonlyArray<AreaEntry>, me: SeatId): AreaStats {
   const k = counts(area);
   let open = 0;
   let courier = 0;
@@ -73,203 +70,143 @@ export function withAddedIntel(
   };
 }
 
-export function withRemovedCard(area: AreaEntry[], token: string, me: SeatId): AreaStats {
+export function withRemovedCard(area: ReadonlyArray<AreaEntry>, token: string, me: SeatId): AreaStats {
   const idx = area.findIndex((e) => e.card === token);
-  if (idx < 0) return areaStats(area, me);
-  const next = area.filter((_, i) => i !== idx);
-  return areaStats(next, me);
+  return areaStats(idx < 0 ? area : area.filter((_, i) => i !== idx), me);
 }
 
-/** 檢視快照中各位玩家的游離者任務進度分數（用於局面與局部變化評估） */
-export function drifterMissionScore(
-  ruleset: RulesetKey,
-  n: number,
-  meSeat: SeatId,
-  players: PlayerSnapshot[],
-  meAreaOverride?: AreaStats,
-): { met: boolean; score: number } {
-  const me = players[meSeat]!;
-  if (!me.alive) return { met: false, score: -30 };
-  const params = PARAMS[ruleset];
-  const st = meAreaOverride ?? areaStats(me.area, meSeat);
-  const mission = me.character ? characterDef(me.character).mission : null;
+/** 只複製需要改動的座位，其餘沿用同一份 view（progress 只讀，不會改狀態） */
+export function patchView(v: FView, patches: ReadonlyMap<SeatId, Partial<PView>>, extra: Partial<FView> = {}): FView {
+  if (!patches.size) return { ...v, ...extra };
+  return {
+    ...v,
+    ...extra,
+    players: v.players.map((p) => {
+      const patch = patches.get(p.seat);
+      return patch ? { ...p, ...patch } : p;
+    }),
+  };
+}
 
-  const trueWin = params.drifterTrueWin !== null && st.trueCards >= params.drifterTrueWin;
-  let mMet = false;
-  switch (mission) {
-    case 'mixed':
-      mMet = st.tide >= 1 && st.amber >= 1 && st.forgery >= 2;
-      break;
-    case 'open3':
-      mMet = st.open >= 3;
-      break;
-    case 'courier3':
-      mMet = st.courier >= 3;
-      break;
-    case 'senders4':
-      mMet = st.senders.size >= 4;
-      break;
-    case 'clean5':
-      mMet = st.total >= 5 && st.forgery === 0;
-      break;
-    case 'hand7':
-      mMet = me.missionMet;
-      break;
-    case 'elimBy':
-      mMet = me.elimBy >= 1;
-      break;
-    case 'compound2':
-      mMet = st.compound >= 2;
-      break;
-    case 'balance':
-      mMet = st.tide === st.amber && st.amber === st.forgery && st.tide >= 2;
-      break;
-    case 'outlast':
-      mMet = players.filter((p) => p.alive).length <= Math.floor(n / 2);
-      break;
-    case 'forgeryPair':
-      mMet = players.filter((o) => o.seat !== meSeat && counts(o.area).forgery >= 2).length >= 2;
-      break;
-    case 'selfSend':
-      mMet = st.selfSent >= 2;
-      break;
-    case 'pairs':
-      mMet = st.tide >= 2 && st.amber >= 2;
-      break;
+const tokenCache = new Map<string, string>();
+
+/** 找一張類別組合相同的牌當作假想情報（評估只看類別，不看 token） */
+export function tokenFor(ruleset: 'brisk' | 'classic', classes: IntelClass[]): string {
+  const key = `${ruleset}|${[...classes].sort().join('+')}`;
+  let token = tokenCache.get(key);
+  if (!token) {
+    const found = DECKS[ruleset].find((c) => [...c.intel.classes].sort().join('+') === [...classes].sort().join('+'));
+    token = (found ?? DECKS[ruleset][0]!).token;
+    tokenCache.set(key, token);
   }
+  return token;
+}
 
-  // 經典：先判 3 偽報出局再判勝利；輕快：勝利優先
-  if (!params.winFirst && st.forgery >= 3) return { met: false, score: -30 };
-  if (mMet || trueWin) return { met: true, score: 25 };
-  if (st.forgery >= 3) return { met: false, score: -30 };
+/** 以候選人物（與假設的游離者身分）計算任務進度；人物未知時由呼叫端逐一帶入候選 */
+export function progressAs(v: FView, seat: SeatId, character: string | null, faction: 'tide' | 'amber' | 'drifter' | null): number {
+  if (!character) return 0;
+  const view = patchView(
+    v,
+    new Map([
+      [
+        seat,
+        {
+          character,
+          charPublic: true,
+          ...(faction ? { identity: { token: '?', faction } } : {}),
+        } satisfies Partial<PView>,
+      ],
+    ]),
+  );
+  return rulesProgress(view, seat);
+}
 
-  let mScore = 0;
-  let forgeryPenalty = 0;
-  const standardPenalty = () => (st.forgery === 1 ? 1.2 : st.forgery === 2 ? 4.8 : 0);
+/** 假設 classes 的情報以 meta 的方式進入 seat 的情報區後的任務進度（觀察者為同一位） */
+export function progressAfterIntel(
+  v: FView,
+  seat: SeatId,
+  character: string | null,
+  faction: 'tide' | 'amber' | 'drifter' | null,
+  classes: IntelClass[],
+  meta: IntelMeta,
+): number {
+  if (!character) return 0;
+  const p = v.players[seat]!;
+  const entry: AreaEntry = {
+    card: tokenFor(v.ruleset, classes),
+    mode: meta.mode ?? 'sealed',
+    origin: meta.origin ?? meta.sender ?? seat,
+    sender: meta.sender ?? seat,
+    via: 'xmit',
+    cause: null,
+    turn: v.turn,
+  };
+  return rulesProgress(
+    patchView(v, new Map([[seat, { character, charPublic: true, area: [...p.area, entry], ...(faction ? { identity: { token: '?', faction } } : {}) }]])),
+    seat,
+  );
+}
 
-  switch (mission) {
-    case 'mixed':
-      mScore = 4 * Math.min(1, st.tide) + 4 * Math.min(1, st.amber) + 4 * Math.min(2, st.forgery);
-      break;
-    case 'open3':
-      mScore = 5 * Math.min(3, st.open);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'courier3':
-      mScore = 5 * Math.min(3, st.courier);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'senders4':
-      mScore = 4 * Math.min(4, st.senders.size);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'clean5':
-      mScore = st.forgery === 0 ? 3.2 * Math.min(5, st.total) : 2.5 * Math.min(5, st.total - st.forgery) - 6 * st.forgery;
-      break;
-    case 'hand7':
-      // 輕快受手牌上限 6 限制，幾乎無法靠自己達成 hand7，改由 trueCards 為主
-      mScore = (ruleset === 'brisk' ? 0.5 : 2.2) * Math.min(7, me.handCount);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'elimBy': {
-      let pressure = 0;
-      for (const o of players) {
-        if (o.seat === meSeat || !o.alive) continue;
-        const f = counts(o.area).forgery;
-        pressure += f >= 2 ? 1.8 : f === 1 ? 0.7 : 0;
-      }
-      mScore = pressure;
-      forgeryPenalty = standardPenalty();
-      break;
-    }
-    case 'compound2': {
-      mScore = 7 * Math.min(2, st.compound);
-      if (ruleset === 'classic' && st.compound < 2) {
-        // 經典所有複合牌都含偽報：非複合偽報會佔用唯二的安全偽報格
-        const nonCompForg = Math.max(0, st.forgery - st.compound);
-        mScore -= nonCompForg >= 2 && st.compound === 0 ? 12 : nonCompForg * 3.5;
-      } else {
-        forgeryPenalty = standardPenalty();
-      }
-      break;
-    }
-    case 'balance': {
-      mScore = 3.5 * (Math.min(2, st.tide) + Math.min(2, st.amber) + Math.min(2, st.forgery));
-      const over = Math.max(0, st.tide - 2) + Math.max(0, st.amber - 2) + Math.max(0, st.forgery - 2);
-      mScore -= over * (ruleset === 'classic' ? 12 : 7);
-      break;
-    }
-    case 'outlast': {
-      const needed = Math.max(1, n - Math.floor(n / 2));
-      const dead = players.filter((p) => !p.alive).length;
-      let pressure = 0;
-      for (const o of players) {
-        if (o.seat === meSeat || !o.alive) continue;
-        const f = counts(o.area).forgery;
-        pressure += f >= 2 ? 1.5 : f === 1 ? 0.5 : 0;
-      }
-      mScore = 12 * Math.min(1, dead / needed) + pressure;
-      forgeryPenalty = standardPenalty();
-      break;
-    }
-    case 'forgeryPair': {
-      let fp = 0;
-      for (const o of players) {
-        if (o.seat === meSeat) continue;
-        const f = counts(o.area).forgery;
-        fp += f >= 2 ? 7 : f === 1 ? 3 : 0;
-      }
-      mScore = fp;
-      forgeryPenalty = standardPenalty();
-      break;
-    }
-    case 'selfSend':
-      mScore = 7 * Math.min(2, st.selfSent);
-      forgeryPenalty = standardPenalty();
-      break;
-    case 'pairs':
-      mScore = 4 * Math.min(2, st.tide) + 4 * Math.min(2, st.amber);
-      forgeryPenalty = standardPenalty();
-      break;
+/** 假設 victim 出局（by）後的任務進度；observer 的人物可一併假設 */
+export function progressAfterElim(
+  v: FView,
+  observer: SeatId,
+  victim: SeatId,
+  by: SeatId | null,
+  character: string | null,
+  faction: 'tide' | 'amber' | 'drifter' | null,
+): number {
+  const p = v.players[victim]!;
+  const k = counts(p.area);
+  const hc = { tide: 0, amber: 0, forgery: 0 } as ElimView['handColors'];
+  for (const token of p.hand) {
+    for (const cls of DECKS[v.ruleset].find((c) => c.token === token)?.intel.classes ?? []) hc[cls]++;
   }
-
-  const trueWinScore =
-    params.drifterTrueWin !== null
-      ? 1.6 * Math.min(6, st.trueCards) + (st.trueCards >= 4 ? 1.5 * (st.trueCards - 3) : 0)
-      : 0;
-  const base = params.drifterTrueWin !== null ? Math.max(mScore, trueWinScore) + 0.25 * trueWinScore : mScore;
-  return { met: false, score: base - forgeryPenalty };
+  const rec: ElimView = {
+    seat: victim,
+    order: v.elims.length + 1,
+    by,
+    cause: { kind: 'intel', seat: by, id: null },
+    turn: v.turn,
+    hadTrue: k.trueCards,
+    faction: p.identity?.faction ?? null,
+    hand: p.handCount,
+    handColors: hc,
+    rescued: false,
+  };
+  const patches = new Map<SeatId, Partial<PView>>([
+    [victim, { alive: false, out: 'eliminated' }],
+  ]);
+  if (character) {
+    patches.set(observer, {
+      character,
+      charPublic: true,
+      ...(faction ? { identity: { token: '?', faction } } : {}),
+    });
+  }
+  return rulesProgress(patchView(v, patches, { elims: [...v.elims, rec] }), observer);
 }
 
-export function viewSnapshots(v: FView): PlayerSnapshot[] {
-  return v.players.map((p) => ({
-    seat: p.seat,
-    alive: p.alive,
-    area: p.area,
-    character: p.character,
-    elimBy: p.elimBy,
-    missionMet: p.missionMet,
-    handCount: p.handCount,
-  }));
+export function missionOfSeat(v: FView, seat: SeatId): MissionDef | null {
+  const ch = v.players[seat]?.character;
+  return ch ? missionOfCharacter(characterDef(ch), v.ruleset) : null;
 }
-
 
 export interface MissionCand {
-  mission: MissionId;
-  /** 代表這個任務的人物 id（drifterMissionScore 以人物決定任務） */
   character: string;
+  /** 任務 id（'c07.brisk' 等），統計與快取用 */
+  mission: string;
   weight: number;
 }
 
-interface CandInfo {
-  cands: MissionCand[];
-  /** 候選任務的權重中，目前「尚未成立」的比例（0–1）；q 若是游離者，任務成立時對局早已結束 */
-  unmet: number;
-}
+const candCache = new WeakMap<FView, Map<SeatId, MissionCand[]>>();
 
-const candCache = new WeakMap<FView, Map<SeatId, CandInfo>>();
-
-function candInfo(v: FView, q: SeatId): CandInfo {
+/**
+ * 座位 q 可能的機密任務候選（只用公開資訊）：
+ * 人物已公開＝單一任務；蓋著時從尚未被公開選走的人物中推估。
+ * 輕快只有狀態人物會蓋著（固定人物選角時只能翻開）；經典只有開局蓋著的 c01–c10 會是未知。
+ */
+export function missionCandidates(v: FView, q: SeatId): MissionCand[] {
   let perView = candCache.get(v);
   if (!perView) {
     perView = new Map();
@@ -281,55 +218,39 @@ function candInfo(v: FView, q: SeatId): CandInfo {
   const known = v.players[q]!.character;
   let out: MissionCand[];
   if (known) {
-    out = [{ mission: characterDef(known).mission, character: known, weight: 1 }];
+    const def = missionOfCharacter(characterDef(known), v.ruleset);
+    out = def ? [{ character: known, mission: def.id, weight: 1 }] : [];
   } else {
     const taken = new Set<string>();
     for (const p of v.players) if (p.seat !== q && p.character) taken.add(p.character);
-    const mine = v.seat !== null ? v.players[v.seat]?.options : null;
-    if (mine) for (const o of mine) taken.add(o);
+    if (v.seat !== null) for (const o of v.players[v.seat]!.options ?? []) taken.add(o);
     let pool = CHARACTERS.filter((c) => !taken.has(c.id));
     if (v.ruleset === 'classic') pool = pool.filter((c) => c.classicHidden);
-    // 人數不足 4 人時 senders4 不可能達成（蓋著的人物不列入候選；人物公開時仍保留，輕快還有 true6）
-    if (v.n < 4) pool = pool.filter((c) => c.mission !== 'senders4');
+    else pool = pool.filter((c) => c.briskForm === 'state');
     if (!pool.length) pool = CHARACTERS.slice();
-    const by = new Map<MissionId, MissionCand>();
+    const by = new Map<string, MissionCand>();
     for (const c of pool) {
-      const cur = by.get(c.mission);
+      const def = missionOfCharacter(c, v.ruleset);
+      if (!def) continue;
+      const cur = by.get(def.id);
       if (cur) cur.weight++;
-      else by.set(c.mission, { mission: c.mission, character: c.id, weight: 1 });
+      else by.set(def.id, { character: c.id, mission: def.id, weight: 1 });
     }
     out = [...by.values()];
   }
-
-  // 存活的游離者任務一成立就獲勝：已成立的候選任務（含輕快 true6）代表 q 不是它，從候選排除
-  let info: CandInfo = { cands: out, unmet: 1 };
-  if (v.players[q]!.alive) {
-    const snaps = viewSnapshots(v);
-    const live = out.filter((c) => !drifterMissionScore(v.ruleset, v.n, q, snapshotsWithChar(snaps, q, c.character)).met);
-    const total = out.reduce((t, c) => t + c.weight, 0);
-    const liveW = live.reduce((t, c) => t + c.weight, 0);
-    info = { cands: live, unmet: total ? liveW / total : 1 };
-  }
-  perView.set(q, info);
-  return info;
+  perView.set(q, out);
+  return out;
 }
 
-/**
- * 座位 q 可能的機密任務與權重，只用 view 看得到的資訊：
- * 人物已公開就是單一任務；蓋著的人物則從全部人物中扣掉「別人已公開的」與「我自己的候選」
- * （每個座位的候選互不重複），經典蓋著的人物只可能是開局蓋著的那幾位。
- * 對局還在進行卻已經成立的任務不算（q 若是游離者早已獲勝）；全部都成立時回傳空陣列。
- */
-export function missionCandidates(v: FView, q: SeatId): MissionCand[] {
-  return candInfo(v, q).cands;
-}
-
-/** 座位 q 的候選任務目前尚未成立的權重比例；愈低代表「q 是游離者」愈不可能（0＝每個候選都已成立） */
+/** 候選任務中尚未達成的權重比例；存活玩家的任務若已達成，對局早已結束 */
 export function unmetShare(v: FView, q: SeatId): number {
-  return candInfo(v, q).unmet;
-}
-
-/** 把座位 q 的人物換成指定的人物（候選任務評估用） */
-export function snapshotsWithChar(players: PlayerSnapshot[], q: SeatId, character: string): PlayerSnapshot[] {
-  return players.map((p) => (p.seat === q ? { ...p, character } : p));
+  const cands = missionCandidates(v, q);
+  if (!cands.length) return 1;
+  let total = 0;
+  let unmet = 0;
+  for (const c of cands) {
+    total += c.weight;
+    if (progressAs(v, q, c.character, 'drifter') < 1) unmet += c.weight;
+  }
+  return total ? unmet / total : 1;
 }

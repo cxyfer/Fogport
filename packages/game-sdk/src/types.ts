@@ -14,6 +14,17 @@ export const seatViewer = (seat: SeatId): Viewer => ({ kind: 'seat', seat });
 export const SPECTATOR: Viewer = { kind: 'spectator' };
 export const OMNISCIENT: Viewer = { kind: 'omniscient' };
 
+/** 玩家性別（選填）；平台只負責存放與快照，用途由遊戲自行決定 */
+export type Gender = 'male' | 'female';
+
+/**
+ * 開局時每個座位的初始資訊（平台在開局時快照，與 seed 一起決定 setup 的結果）。
+ * 目前只有性別；電腦座位與未填的玩家為 null。
+ */
+export interface SeatInit {
+  gender: Gender | null;
+}
+
 export interface RulesetDef {
   /** 例如 'fogport/brisk@1' */
   id: string;
@@ -78,7 +89,11 @@ export interface GameModule<S, C, V, E> {
   rulesets: RulesetDef[];
   commandSchema: ZodType<C>;
 
-  setup(rulesetId: string, options: unknown, seatCount: number, seed: Uint8Array): S;
+  /**
+   * `seats` 長度等於 `seatCount`，由平台在開局時快照；沒有傳入（舊呼叫端、測試）時視為全部座位未填。
+   * 重播與狀態重建必須傳入同一份快照，確保結果一致（SDK-INV-02）。
+   */
+  setup(rulesetId: string, options: unknown, seatCount: number, seed: Uint8Array, seats?: SeatInit[]): S;
   pending(s: S): Pending[];
   apply(s: S, seat: SeatId, cmd: C): ApplyResult<S, E>;
   view(s: S, viewer: Viewer): V;

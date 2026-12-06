@@ -1,8 +1,8 @@
 # 引擎擴充設計（ENGINE_DESIGN）
 
 - 狀態：v1 草案，2026-11-21（Architect）
-- 依據：`docs/adr/0006-mirror-original-content.md`、`ORIGINAL_MAP.md` §3／§5／§6／§7／§8、`RULES.md`、`DECISIONS.md`（D-RULE、D-SDK）、`docs/sdk/GAME_MODULE.md`
-- 範圍：`games/fogport/rules` 從「12 張牌＋21 位 × 2 技能」擴充到「19 種牌效果＋124 個技能（輕快 50、經典 74）＋c19 的固定規則＋約 40 種機密任務」
+- 依據：`docs/adr/0006-mirror-original-content.md`、`ORIGINAL_MAP.md` §3／§5／§6／§7／§8、`RULES.md`、`DECISIONS.md`（D-RULE、D-SDK）、原 `docs/sdk/GAME_MODULE.md`（平台已抽離至 `game-platform`，契約與 `P-*` 平台規格見該倉庫）
+- 範圍：`packages/rules` 從「12 張牌＋21 位 × 2 技能」擴充到「19 種牌效果＋124 個技能（輕快 50、經典 74）＋c19 的固定規則＋約 40 種機密任務」
 - 本檔只用技能 id（`c06.b2`）、牌 id（`lock`）與本專案的顯示名稱，不寫原版名稱
 - 「🔶」＝規則有歧義，本檔先給預設裁定，實作照預設做，結果記進 `DECISIONS.md`
 
@@ -602,7 +602,7 @@ interface CardImpl {
 ### 5.3 程式碼模組佈局
 
 ```
-games/fogport/rules/src/
+packages/rules/src/
   types.ts                 [核心] 本檔 §2 的型別
   engine.ts                [核心] setup／handle／run／exec 分派（不含任何技能或牌名）
   flow/turn.ts             [核心] 回合階段與 emit 點
@@ -899,7 +899,7 @@ Phase 1 的型別如果與下列不同，請在核心開工前對齊（或由核
 
 ## 11. 核心接口現況（Phase 2a 凍結版）
 
-本節是 `games/fogport/rules` 在 Phase 2a 結束時的**實際**接口，批次實作者只要讀這一節就能開工；與 §1–§10 設計稿的出入列在 §11.8。
+本節是 `packages/rules`（原 `games/fogport/rules`）在 Phase 2a 結束時的**實際**接口，批次實作者只要讀這一節就能開工；與 §1–§10 設計稿的出入列在 §11.8。
 檔案對照：事件與觸發 `events.ts`、修飾器查詢 `mods.ts`、技能狀態 `skillstate.ts`、合法指令 `legal.ts`、流程 `flow/{turn,xmit,stack}.ts`、原語 `prim/*.ts`、內容判定 `missions/index.ts`。
 
 ### 11.1 `TriggerId`（引擎事件）

@@ -1,0 +1,20 @@
+{
+  "name": "@fogport/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@fogport/content": "workspace:*",
+    "@fogport/rules": "workspace:*",
+    "@platform/game-sdk": "npm:@cxyfer/platform-game-sdk@^6.0.1",
+    "@platform/ui-kit": "npm:@cxyfer/platform-ui-kit@^6.0.1"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "react": "19.3.1"
+  }
+}

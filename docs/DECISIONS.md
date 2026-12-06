@@ -14,6 +14,7 @@
 | D-GIT-04 | 平台與遊戲維持在同一個倉庫，不拆 repo（2026-11-15 複核時決定）。等 katan 接入、或平台與遊戲由不同的人維護時再拆：屆時先發佈 `game-sdk`、`ui-kit`、`game-build` 三個套件（版本對齊 `SDK_VERSION`），平台測試改用玩具遊戲，再把 `games/fogport/` 移成獨立倉庫，平台留在原倉庫 | 部署已由 ADR-0005 分開；現在拆只會讓合約（仍是草案）的每次修改都要跨兩個倉庫發版 |
 | D-GIT-02 | 規格文件狀態仍是「草案」。本次依 PRD §9、SPEC §15、RULES §13 等處列出的**預設值**直接實作，視同確認；如果你要推翻某個預設，從本檔找到對應條目即可定位影響範圍 | 使用者指示「需要決策的地方請協助判斷並記錄」 |
 | D-GIT-06 | 原版對照改造在 `feat/original-mapping`（worktree `.worktrees/original-mapping`）進行；repo 沒有 remote，所以不建 PR。核心凍結後，七個技能批次與 bots／client 各自從整合分支切出、完成後合回；合回 `master` 需使用者明確授權，且不得覆蓋使用者當下未提交的文件修改 | 全域 Git 流程第 6 條；沒有 remote 時不強制 PR，也不自行 merge |
+| D-GIT-07 | 2026-12-06 實踐 D-GIT-04 預告之分拆：將 DDDDD 平台程式碼、測試、部署與規格（`apps/`、`packages/{game-sdk,ui-kit,game-build,platform-core,protocol}/`、`e2e/`、Docker／compose 設定、`docs/{platform,sdk}/`、`docs/PRD.md`、`docs/adr/000{1,2,3,5}-*.md`）抽離至獨立倉庫 `game-platform`（見 `game-platform` ADR-0001）；Fogport 成為獨立遊戲倉庫，`games/fogport/*` 扁平化為 `packages/{content,rules,bots,client,bundle}` 並移除 `games/`，建置輸出收集至 `dist/games/fogport/`（ADR-0007） | D-GIT-04 條件成熟且平台已完成 `SDK_VERSION = 6` 與 `PKG-06a` 契約拆分；平台與遊戲各自依版本化 SDK 獨立演進，不再綁定單一倉庫 |
 
 ## 技術
 
@@ -23,6 +24,7 @@
 | D-TECH-02 | 套件命名：平台用 `@platform/*`（game-sdk、protocol、core、ui-kit、server、web），遊戲用 `@fogport/*`（rules、content、bots、client） | 名稱上就分出「平台不認識遊戲」的依賴方向（SPEC §2）；Q1 正式名稱定案前不綁平台品牌 |
 | D-TECH-03 | 內部套件直接匯出 TS 原始碼（`exports` 指向 `src/index.ts`），不各自編譯。開發用 tsx／Vite；正式環境由 esbuild 把 server 打包成單檔，web 由 Vite 打包 | monorepo 內省去每個套件的 build 步驟與 watch；Docker 只需一次 bundle |
 | D-TECH-04 | 第一版不設 ESLint，靠 `tsc --strict` 與測試把關；保留 `.editorconfig` | 降低初期設定成本；之後要加 ESLint 不影響程式結構 |
+| D-TECH-05 | 依 `game-platform` `PKG-06a` 消費 `@cxyfer/platform-{game-sdk,ui-kit,game-build}@^6.0.1`：子套件以 npm alias（`npm:@cxyfer/platform-*@^6.0.1`）維持程式碼內 `@platform/*` 匯入路徑與執行期 `globalThis.__platformShared` 鍵名一致；發佈至 GitHub Packages 前，先以 `vendor/*.tgz` tarball 搭配根目錄 `package.json` 的 `pnpm.overrides` 固定離線安裝，`.npmrc` 已設 `@cxyfer:registry=https://npm.pkg.github.com`，發佈後移除 `overrides` 即可無縫切換 | 維持 `import '@platform/*'` 不變才能與平台共用模組表相容，同時確保無網路環境下 `pnpm install --offline` 可重現（ADR-0007） |
 
 ## 遊戲合約（SDK）
 
@@ -37,6 +39,7 @@
 | D-SDK-07 | fuzz 每一步抽樣 2 個合法指令試跑、2 個非法指令（他座位的合法指令、歷史指令）驗證必定失敗 | 全部試跑成本太高；長時間大量對局可以累積足夠覆蓋 |
 | D-SDK-08 | 「公開視角」的定義：`viewFor(s, null)` 與觸發判斷用的 `maskTrig` 只含當下公開的資訊——他人手牌內容一律為空、人物資料依 `charPublic`、牌 token 只在目前公開區域（棄牌堆、情報區）或本人可見時出現；面朝下使用中的牌只有 `knownBy` 名單看得到。技能宣告事件的 `ref`／`paid` 也只給當事人與全知視角 | `when`／`relation` 若讀到隱藏資訊，技能行為本身就會洩漏（例如「對方手上有什麼」）；view 與 state 的遮蔽必須共用同一套規則，`hiddenFacts`／`checkRedaction` 只當最後防線 |
 | D-SDK-09 | `hiddenFacts` 的補充語義：公開揭示（`looks`，seat −1）不列為隱藏事實；已經公開的 token（棄牌堆、情報區）不列；`known` 只列尚未公開的牌 | 否則合法的公開展示會被 redaction 檢查判成洩漏；fuzz 的誤報會掩蓋真正的洩漏 |
+| D-SDK-10 | 對齊 `game-platform` `SDK_VERSION = 6`（遊戲套件 `manifest.json` `format: 6`）：(1) 由 `GameModule.playerFields` 宣告 `gender` 單選欄位，`setup(..., seats)` 改讀 `SeatInit.attributes.gender`（取代寫死在平台帳號的性別與舊 `SeatInit.gender`）；(2) `GameModule.statKeys` 宣告類別統計鍵 `faction` 與 `character`（`PKG-06b`）；(3) `GameModule.achievements` 宣告 5 項《霧港》遊戲成就；(4) `GameModule.resume` 宣告 `'suspend'` 支援休閒局暫存續玩；(5) 遊戲專屬聊天快捷短語鍵由 `GameModule.quickPhrases` 與 `GameClientModule.quickPhrases` 宣告；(6) `GameClientModule` 宣告 `supportsAutopass: true`（`PKG-06c`），牌桌將 `TableProps.timeBankMs` 傳入 `TimerRing` 的 `bankTotal`（`MATCH-43`） | `game-platform` 將平台從霧港抽離並一般化玩家屬性、結算統計、成就、暫存續玩、快捷短語與計時契約（ADR-0007）；`format` 須等於平台 `SDK_VERSION = 6` 方可載入 |
 
 ## 規則（RULE）
 
@@ -116,6 +119,8 @@
 
 ## 平台（PLAT）
 
+> **注意（平台已抽離）**：以下 `D-PLAT-*` 決定已隨平台抽離遷往 `game-platform` 倉庫維護（見 [ADR-0007](adr/0007-extract-to-game-platform.md) 與 `game-platform` `openspec/specs/`）。本節保留抽出前的歷史決策供查考，後續平台規格變更不再記錄於此。
+
 | ID | 決定 | 依據／理由 |
 |---|---|---|
 | D-PLAT-01 | 回應窗口內的指令先**緩衝**，回 `queued`（不是 `ack`），等全員提交或時限到才依座位順序一次 commit；窗口外的指令直接 commit 並回 `ack` | P-MATCH-13「同時收集、依座位裁定」需要先收齊；`queued` 讓客戶端顯示「已送出、等其他人」而不用猜版本號 |
@@ -178,6 +183,8 @@
 
 ## 部署（OPS）
 
+> **注意（平台已抽離）**：以下 `D-OPS-*` 為抽離前包含平台伺服器與 `bundled` Docker 部署的歷史決策，現已遷往 `game-platform` 倉庫維護；本倉庫僅建置並輸出遊戲套件至 `dist/games/fogport/`，供 `game-platform` 掛載（`/app/games:ro` 或本機 `GAMES_DIR`）或疊加衍生 image（見 [README](../README.md) 與 [ADR-0007](adr/0007-extract-to-game-platform.md)）。本節保留既有歷史文本供查考。
+
 | ID | 決定 | 依據／理由 |
 |---|---|---|
 | D-OPS-01 | Dockerfile 分成 `platform`（不含遊戲）與 `bundled`（platform＋`dist/games`，預設）兩個 target；compose 明確指定 `bundled` 並固定 `GAMES_DIR=/app/games`。`pnpm build:games` 把各遊戲的套件收集到 `dist/games/`，本機 `pnpm start`、e2e 與 Docker 共用 | 一般自架用一個 image 最簡單；要分開部署時用 platform image 加掛載目錄或衍生 image（README）。e2e 走的是正式的套件載入路徑 |
@@ -190,6 +197,7 @@
 |---|---|---|
 | D-DOC-01 | 依已核對的實作與 `DECISIONS.md` 同步修訂 `RULES.md`、`GAME_MODULE.md`、`API.md`、`ART.md`（修正 `R-RESP-02`、套用 `D-CONT-01` 名稱、對齊 `GameClientModule`/`TableProps`/`game-sdk` 型別、補齊 HTTP/WS 欄位、更正 `ART.md` 字體與資產路徑）；各文件的「草案／待確認／待複核」狀態標頭維持不變，待使用者簽核後再升版 | 規格稽核發現文件與實作存在數處落差，經確認以現行實作與已記錄決策為準；依「未經使用者簽核不變更狀態標頭」原則保留既有草案標記 |
 | D-DOC-02 | 新增 `docs/adr/0006-mirror-original-content.md`（內容對應決策）、`docs/games/fogport/ORIGINAL_MAP.md`（開發用的一對一對照，含原版名稱，永不進使用者介面或程式）、`docs/games/fogport/ENGINE_DESIGN.md`（新引擎設計與凍結介面）；`CONTENT.md` 由資料產生並列出暫代值；`docs/reports/sim.md` 由模擬產生。原版名稱只允許出現在這些開發文件 | 需要對照才能維護與校正，但公開內容必須原創；把原版名稱隔離在 docs，讓「程式與字串不得出現原版名稱」可以用掃描檢查 |
+| D-DOC-03 | 配合平台抽離重寫 `README.md`、新增 `docs/adr/0007-extract-to-game-platform.md`、於本檔加註平台／部署章節遷移並記錄 `D-GIT-07`／`D-TECH-05`／`D-SDK-10`；同步更新 `docs/games/fogport/{CONTENT,ENGINE_DESIGN,RULES}.md` 與 `docs/design/ART.md` 中的舊路徑 `games/fogport/` 及已遷至 `game-platform` 的文件／規則指標 | `PRD.md`、`docs/{platform,sdk}/` 與 `docs/adr/000{1,2,3,5}-*.md` 已移出本倉庫，需確保留存文件與目前 `packages/*` 結構及 SDK v6 契約一致 |
 
 ## 平衡觀察（不是 bug；2026-11-15 已複核）
 

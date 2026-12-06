@@ -142,7 +142,7 @@
 
 ## 11. 資產管線
 
-- SVG 元件放在 `games/fogport/client/src/assets/`
+- SVG 元件放在 `packages/client/src/assets/`
 - 由 `manifest.ts` 以 id 對應資產（`ASSET_IDS`）；允許用點陣插畫覆寫同一個 id（`registerRaster`）。日後如果委託插畫，直接替換資產即可，不用改程式
 
 ## 12. P0 交付物
@@ -156,11 +156,11 @@
 | A-05 | 牌桌主畫面 HTML 原型：桌機 7 人版、手機直式版，含一次完整的情報傳遞動畫 |
 | A-06 | 色盲模擬與對比檢查截圖 |
 
-> 實作補充（草案階段，待使用者簽核）：`AssetGallery`（`/dev/assets`，`D-UI-11`）與 React `FogportTable`（`games/fogport/client/src/table/Table.tsx`）已實作並取代原定的 HTML 原型 A-05。
+> 實作補充（草案階段，待使用者簽核）：`AssetGallery`（`/dev/assets`，`D-UI-11`）與 React `FogportTable`（`packages/client/src/table/Table.tsx`）已實作並取代原定的 HTML 原型 A-05。
 
 ## 13. 新人物肖像（c01–c25）
 
-人物全部汰換為 25 位（c01–c25，名冊見 `games/fogport/client/src/assets/portraitSpecs.ts`），肖像依「職業＋性別」原創設計，不參考任何既有作品的角色形象（ADR-0006）。舊 21 位（h01–h21）暫時保留，待整合時移除。
+人物全部汰換為 25 位（c01–c25，名冊見 `packages/client/src/assets/portraitSpecs.ts`），肖像依「職業＋性別」原創設計，不參考任何既有作品的角色形象（ADR-0006）。舊 21 位（h01–h21）暫時保留，待整合時移除。
 
 - 規格放在 `portraitSpecs.ts`（純資料），繪製在 `Portrait.tsx`；`AssetGallery`（`/dev/assets`）的「人物肖像」區有「新 25 位／舊 21 位／全部」切換
 - 剪影由「髮型＋帽子＋肩線」決定：19 頂帽子各用一次；沒戴帽的人以髮型（指波、長辮、稀疏、波浪、油頭）或光頭區分
@@ -198,7 +198,7 @@
 
 ## 14. 功能牌圖示與卡面（19 種）
 
-功能牌換成 19 種語意 id（兩個規則組的聯集，輕快 15 種、經典 13 種，見 CONTENT）。圖示、卡面主視覺與時機標示全部重畫，舊 12 張牌的美術不保留；構圖取材自本遊戲的港口與電報世界，不參考任何既有作品（ADR-0006）。實作在 `games/fogport/client/src/assets/`：圖示與圖騰底色層在 `icons.tsx`，卡面在 `Card.tsx`，文字折行在 `cardText.ts`，檢查在 `actionCards.test.ts`。
+功能牌換成 19 種語意 id（兩個規則組的聯集，輕快 15 種、經典 13 種，見 CONTENT）。圖示、卡面主視覺與時機標示全部重畫，舊 12 張牌的美術不保留；構圖取材自本遊戲的港口與電報世界，不參考任何既有作品（ADR-0006）。實作在 `packages/client/src/assets/`：圖示與圖騰底色層在 `icons.tsx`，卡面在 `Card.tsx`，文字折行在 `cardText.ts`，檢查在 `actionCards.test.ts`。
 
 ### 14.1 圖示語彙
 

@@ -1,0 +1,28 @@
+{
+  "name": "@fogport/bundle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./meta": "./src/meta.ts",
+    "./server": "./src/server.ts",
+    "./client": "./src/client.ts"
+  },
+  "scripts": {
+    "build": "tsx scripts/build.ts"
+  },
+  "dependencies": {
+    "@fogport/bots": "workspace:*",
+    "@fogport/client": "workspace:*",
+    "@fogport/rules": "workspace:*",
+    "@platform/game-sdk": "npm:@cxyfer/platform-game-sdk@^6.0.1",
+    "@platform/ui-kit": "npm:@cxyfer/platform-ui-kit@^6.0.1"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@platform/game-build": "npm:@cxyfer/platform-game-build@^6.0.1",
+    "react": "19.3.1"
+  }
+}

@@ -1,6 +1,6 @@
 # 《霧港》內容（CONTENT）
 
-- 狀態：v2（由 `games/fogport/content/scripts/gen-content-doc.ts` 從內容資料產生，請勿手改）
+- 狀態：v2（由 `packages/content/scripts/gen-content-doc.ts` 從內容資料產生，請勿手改）
 - 內容邊界：ADR-0006。功能牌、人物技能與暗線使命的機制內容與兩套原作一一對應；名稱、說明文字、美術全部原創。對照表只在開發文件 `ORIGINAL_MAP.md`，不隨遊戲發佈，本檔也不含原作名稱
 - 規則系統：`RULES.md`；設計決策：`docs/DECISIONS.md` 的 D-CONT、D-RULE
 - 標「暫代」的項目是待核對的暫代值，完整清單見 §9
